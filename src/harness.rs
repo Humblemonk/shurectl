@@ -503,6 +503,9 @@ impl Harness {
                         "fail_io" => {
                             fake.faults_mut(|f| f.fail_io = amount.as_bool().unwrap_or(false))
                         }
+                        "fail_open" => {
+                            fake.faults_mut(|f| f.fail_open = amount.as_bool().unwrap_or(false))
+                        }
                         other => bail!("unknown device fault \"{other}\""),
                     }
                 }

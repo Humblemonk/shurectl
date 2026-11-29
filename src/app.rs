@@ -212,6 +212,12 @@ pub struct App {
     /// Esc ends it, saying nothing was sent; other typing is ignored, saying
     /// so. Any other key, a click or a readback that works also ends it.
     pub input_cut_short: bool,
+    /// Mute shows OFF because nothing could read it, not because the device
+    /// said so (`main.rs::mark_never_read()`, `keep_read_settings_unread()`,
+    /// a mute write whose readback failed). The live poll's first answer is
+    /// then a readback, not a change made on the device. Cleared by any mute
+    /// read or a mute write that lands.
+    pub mute_unconfirmed: bool,
     /// Set to `true` after the user first presses Enter on the factory reset button.
     /// A second Enter fires the action; any other key cancels.
     pub confirming_factory_reset: bool,
@@ -269,6 +275,7 @@ impl Default for App {
             presets: [None, None, None, None],
             preset_unreadable: [false; PRESET_COUNT],
             input_cut_short: false,
+            mute_unconfirmed: false,
             preset_name_before: None,
             editing_preset_name: false,
             editing_preset_index: 0,

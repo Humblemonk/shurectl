@@ -6,6 +6,28 @@ have, run `shurectl -V` or open the Info tab.
 
 Releases that need you to do something after upgrading have an **Upgrading** note.
 
+## 2.19.1 — 2026-11-29
+
+A failed `r` no longer throws away the settings on screen, and a gain step right after a
+mute button press is no longer dropped.
+
+### Fixed
+
+- If `r` couldn't read the device while it stayed connected, the TUI switched to the
+  "Settings not read" screen and moved you to Mute, so your next Enter toggled Mute instead
+  of the control you were on. Your settings, tab and focus now stay; Mute shows as OFF until
+  the device answers, and changes other than mute wait for an `r` that works. All models.
+- Pressing the mic's mute button and then stepping Gain, Monitor Mix (Mic Level) or
+  Playback Level within a second ignored the step. It now goes through. All models.
+- When shurectl couldn't read the mute and showed Mute as OFF, the next read of a muted mic
+  said "Mute → ON (changed on the device)", as if something else had muted it. It now says
+  "Mute read: ON". All models.
+- If `r` found the mic gone and couldn't open it again, the screen kept the settings and
+  Mute from before. It now shows "Settings not read" with Mute OFF until the mic
+  reconnects, and says why it couldn't be opened. All models.
+- After plugging the mic back in while you were typing a name, the status said to press `r`
+  while `r` was being ignored. It now says to press Esc first. All models.
+
 ## 2.19.0 — 2026-11-21
 
 A Stream Deck mute button now mutes even when the rest of its command fails, shurectl copes

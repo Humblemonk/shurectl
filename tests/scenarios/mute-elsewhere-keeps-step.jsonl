@@ -1,0 +1,9 @@
+{"scenario": "mute-elsewhere-keeps-step", "models": "all", "modes": ["fake"]}
+{"key": "Down", "repeat": 2}
+{"expect": {"focus": "Gain", "state": {"muted": false, "gain_tenths": 240}}}
+{"device": {"muted": true}}
+{"tick": 500}
+{"key": "Right"}
+{"expect": {"status": "Gain → 25", "state": {"muted": true}, "style": {"text": "● ON", "fg": "C_ERROR"}}}
+{"key": "Left"}
+{"expect": {"status": "Gain → 24", "state": {"muted": true, "gain_tenths": 240}}}

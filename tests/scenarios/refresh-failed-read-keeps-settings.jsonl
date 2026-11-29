@@ -1,0 +1,30 @@
+{"scenario": "refresh-failed-read-keeps-settings", "models": "all", "modes": ["fake"]}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"state": {"muted": true}}}
+{"key": "Down"}
+{"expect": {"focus": "Gain"}}
+{"device": {"refuse": 100}}
+{"key": "r"}
+{"expect": {"connected": true, "status_is_error": true, "status": "press r to retry. Mute shown OFF.", "focus": "Gain", "tab": "Main", "state": {"muted": false, "gain_tenths": 240}, "screen_contains": "24 dB", "screen_not_contains": "● ON"}}
+{"key": "Right"}
+{"expect": {"focus": "Gain", "no_packets": true, "state": {"gain_tenths": 240}}}
+{"device": {"refuse": 0}}
+{"tick": 1000}
+{"expect": {"status": "press r to retry. Mute read: ON.", "status_is_error": true, "state": {"muted": true}, "screen_not_contains": "changed on the device"}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false, "focus": "Gain", "state": {"muted": true, "gain_tenths": 240}}}
+{"device": {"refuse": 100, "fail_open": true}}
+{"key": "r"}
+{"expect": {"connected": true, "status_is_error": true, "status": "press r to retry. Mute shown OFF.", "focus": "Gain", "tab": "Main", "state": {"muted": false, "gain_tenths": 240}, "screen_contains": "24 dB"}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"gain_tenths": 240}}}
+{"device": {"refuse": 0, "fail_open": false}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false, "state": {"muted": true, "gain_tenths": 240}}}
+{"device": {"fail_io": true, "fail_open": true}}
+{"key": "r"}
+{"expect": {"connected": false, "status": "disconnected — it reconnects automatically. Couldn't open it again: ", "focus": "Mute", "tab": "Main", "state": {"muted": false}, "screen_contains": "Settings not read from the device yet", "screen_not_contains": "● ON"}}
+{"device": {"fail_io": false, "fail_open": false}}
+{"tick": 4000}
+{"expect": {"connected": true, "state": {"muted": true, "gain_tenths": 240}, "screen_not_contains": "changed on the device"}}

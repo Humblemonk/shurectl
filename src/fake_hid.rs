@@ -110,6 +110,9 @@ pub struct Faults {
     pub extra_acks: usize,
     /// Every read and write fails, as on a stale handle.
     pub fail_io: bool,
+    /// Opening the device again fails while it stays plugged in, as an open
+    /// refused by the OS would, until cleared.
+    pub fail_open: bool,
     /// Commands to answer with an unknown address (binary) or `[Failed]` (MV7).
     pub refuse: usize,
     /// MV7 lines that change something to answer `[Failed]`, the reads
@@ -1099,6 +1102,9 @@ impl HidTransport for FakeHid {
         let state = self.state.borrow();
         if !state.plugged || state.rebooting_polls > 0 {
             return Err(Disconnected(format!("{} not found", model.display_name())).into());
+        }
+        if state.faults.fail_open {
+            return Err(anyhow!("fake device couldn't be opened"));
         }
         Ok(Box::new(FakeHid::new(&self.state, state.generation)))
     }

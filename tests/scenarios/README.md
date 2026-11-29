@@ -61,6 +61,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | --- | --- | --- | --- |
 | `mute-toggle` | all but MV7 | fake, demo | Enter and Space toggle Mute, send MUTE, and show `● ON` in the error colour |
 | `mute-follows-the-device` | all | fake | Mute changed on the device itself (its mute button) shows within a second with a status saying so; a mute from shurectl stays as it is |
+| `mute-elsewhere-keeps-step` | all | fake | A gain step right after the mic's mute button was pressed still goes out, and the mute shows |
 | `settings-follow-the-device` | all | fake | Gain, Monitor Mix and mode changed elsewhere (a script, MOTIV) show within a second, several at once in one status |
 | `mode-elsewhere-keeps-focus` | all | fake | A mode changed elsewhere keeps focus on a control both modes show, so Enter on Mute still mutes; Gain, gone in Auto, moves focus to Mode |
 | `manual-after-auto-re-reads-gain` | MVX2U, MV6 | fake | A TUI switch from Auto to Manual re-reads the gain and names a change in the status, so → steps from the device's Manual gain, not one read in Auto (unconfirmed on these two models); unanswered, the status still names the switch, adds that the settings are unread, and → sends nothing |
@@ -154,6 +155,8 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `readback-failed-reconnect-refuses-writes` | all | fake | If a reconnect can't read the device, writes other than mute are refused and the screen kept until `r` succeeds; mute still goes through and follows the mic, and the status keeps saying the settings aren't read |
 | `mv7-unconfirmed-mute-shows-off` | mv7 | fake | A mute the MV7 neither confirms nor lets be read back shows as OFF with the state called unknown, never as Muted over a live mic |
 | `readback-unanswered-get-keeps-state` | all | fake | A GET left without a usable reply during `r` keeps that setting, not resetting gain to 36 dB |
+| `refresh-failed-read-keeps-settings` | all | fake | An `r` whose reads or reopen fail on a device still connected keeps the settings, tab and focus, shows Mute OFF, says to press `r`, and refuses steps until a read works; the next mute read says "Mute read: ON", not "changed on the device"; an `r` that loses the device and can't open it again shows the "Settings not read" screen and says it reconnects |
+| `reconnect-cut-short-mute-read-says-esc` | all | fake | After a replug whose readback fails cuts a preset rename short, the first mute read says "Mute read: ON" with "press Esc, then r", `r` stays ignored until Esc, and then refreshes |
 | `readback-extra-ack-keeps-eq-band-5` | MVX2U Gen 2 | fake | After one ack too many, `r` reads EQ band 5's gain the first time: the readback drains queued input first |
 | `readback-extra-ack-keeps-serial` | MV6, MV7+ | fake | After one ack too many, `r` still reads the serial number: the readback drains queued input first |
 | `mute-poll-clears-extra-ack` | MV6, MV7+ | fake | After one ack too many, the next mute poll discards it, so a later `r` reads the serial number |
