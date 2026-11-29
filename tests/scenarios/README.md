@@ -144,10 +144,14 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | Scenario | Models | Runs in | Checks that |
 | --- | --- | --- | --- |
 | `info-tab-readback` | all | fake | The Info tab shows the serial number and firmware read from the device |
+| `firmware-update-notice` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake | Once the archive lists newer firmware, the header shows the update badge; a click on it, `u`, or Enter on the Info tab's Firmware row opens the notice, which `u`, Esc or a click closes, sending nothing; with the update installed the badge goes and the row is no longer a focus stop |
+| `firmware-update-not-compared` | MVX2U Gen 1, MV7 | fake | Models the archive isn't checked for show no badge, no update on the Info tab, and `u` does nothing |
+| `firmware-update-demo` | all | demo | Demo mode has no firmware version, so no badge shows, `u` does nothing, and help leaves `u` out |
 | `rename-device` | all but MV7 | fake, demo | An empty device name is refused; a valid one sends DEVICE_NAME, without its non-ASCII characters |
 | `factory-reset-needs-two-enters` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake, demo | The first Enter only arms Factory Reset; moving focus or clicking cancels it; a second Enter sends it |
 | `factory-reset-reconnects` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | After a reset the device drops off, reconnects, and reads back factory state |
 | `unplug-replug` | all | fake | An unplug shows DISCONNECTED; replugging reconnects on the second poll or straight away on `r` |
+| `replug-unopenable-shows-mute-off` | all | fake | A muted mic plugged back in that can't be opened shows "Settings not read" with Mute OFF, never Muted over a live mic, and the status says why while shurectl retries; it reconnects once it can be opened |
 | `readback-order` | MVX2U Gen 2, MV7+ | fake | A dropped ack doesn't shift the replies of a later `r` |
 | `refused-command-stays-connected` | all | fake | A refused GET fails `r`'s readback without marking the device disconnected; the reconnect reads it again |
 | `write-failed-keeps-screen` | all | fake | When a write fails (I/O error), Mute and Gain keep showing what the device has |
@@ -155,7 +159,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `readback-failed-reconnect-refuses-writes` | all | fake | If a reconnect can't read the device, writes other than mute are refused and the screen kept until `r` succeeds; mute still goes through and follows the mic, and the status keeps saying the settings aren't read |
 | `mv7-unconfirmed-mute-shows-off` | mv7 | fake | A mute the MV7 neither confirms nor lets be read back shows as OFF with the state called unknown, never as Muted over a live mic |
 | `readback-unanswered-get-keeps-state` | all | fake | A GET left without a usable reply during `r` keeps that setting, not resetting gain to 36 dB |
-| `refresh-failed-read-keeps-settings` | all | fake | An `r` whose reads or reopen fail on a device still connected keeps the settings, tab and focus, shows Mute OFF, says to press `r`, and refuses steps until a read works; the next mute read says "Mute read: ON", not "changed on the device"; an `r` that loses the device and can't open it again shows the "Settings not read" screen and says it reconnects |
+| `refresh-failed-read-keeps-settings` | all | fake | An `r` whose reads or reopen fail on a device still connected keeps the settings, tab and focus, shows Mute OFF, says to press `r`, and refuses steps until a read works; the next mute read says "Mute read: ON", not "changed on the device"; an `r` that loses the device and can't open it again shows the "Settings not read" screen, and says why it can't open it while it retries |
 | `reconnect-cut-short-mute-read-says-esc` | all | fake | After a replug whose readback fails cuts a preset rename short, the first mute read says "Mute read: ON" with "press Esc, then r", `r` stays ignored until Esc, and then refreshes |
 | `readback-extra-ack-keeps-eq-band-5` | MVX2U Gen 2 | fake | After one ack too many, `r` reads EQ band 5's gain the first time: the readback drains queued input first |
 | `readback-extra-ack-keeps-serial` | MV6, MV7+ | fake | After one ack too many, `r` still reads the serial number: the readback drains queued input first |

@@ -8,8 +8,15 @@ Releases that need you to do something after upgrading have an **Upgrading** not
 
 ## 2.19.1 — 2026-11-29
 
-A failed `r` no longer throws away the settings on screen, and a gain step right after a
-mute button press is no longer dropped.
+The header now says when a firmware update is out, a failed `r` no longer throws away the
+settings on screen, and a gain step right after a mute button press is no longer dropped.
+
+### Added
+
+- When newer firmware is out for your device, the header shows `[↑ UPDATE x.y.z]`. Click
+  it, press `u`, or press Enter on the Info tab's Firmware row to see the installed and
+  latest versions and how to update with the MOTIV mobile app; `u` or Esc closes it. MVX2U
+  Gen 2, MV6, MV6 Gen 2 and MV7+.
 
 ### Fixed
 
@@ -22,9 +29,12 @@ mute button press is no longer dropped.
 - When shurectl couldn't read the mute and showed Mute as OFF, the next read of a muted mic
   said "Mute → ON (changed on the device)", as if something else had muted it. It now says
   "Mute read: ON". All models.
-- If `r` found the mic gone and couldn't open it again, the screen kept the settings and
-  Mute from before. It now shows "Settings not read" with Mute OFF until the mic
-  reconnects, and says why it couldn't be opened. All models.
+- If `r` found the mic gone, or ran after the mic was unplugged and plugged back in, and
+  couldn't read it, the screen kept the settings and Mute from before. So did a mic plugged
+  back in that couldn't be opened, which could show Muted while the mic was live. Both now
+  show "Settings not read" with Mute OFF until the mic reconnects. If the mic can't be
+  opened, the status says why ("Can't open …") and keeps saying so while shurectl retries,
+  instead of "Couldn't read the settings". All models.
 - After plugging the mic back in while you were typing a name, the status said to press `r`
   while `r` was being ignored. It now says to press Esc first. All models.
 

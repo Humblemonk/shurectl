@@ -1399,9 +1399,21 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
         return None;
     }
 
+    if app.firmware_notice_open() {
+        if matches!(code, KeyCode::Char('u') | KeyCode::Esc) {
+            app.firmware_notice_visible = false;
+        }
+        return None;
+    }
+
     match code {
         KeyCode::Char('?') => {
             app.help_visible = true;
+            None
+        }
+        // Does nothing unless an update is available, as the header shows.
+        KeyCode::Char('u') => {
+            app.firmware_notice_visible = app.firmware_update().is_some();
             None
         }
         KeyCode::Char('r') => Some(DeviceAction::Refresh),
@@ -1452,6 +1464,10 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                     };
                     app.editing_device_name = true;
                 }
+                return None;
+            }
+            if app.focus == app::Focus::Firmware {
+                app.firmware_notice_visible = app.firmware_update().is_some();
                 return None;
             }
             if app.focus == app::Focus::FactoryReset {
@@ -2118,7 +2134,17 @@ fn recover_from_failure(
         e.to_string()
     };
     app.set_err(if gone {
-        format!("Device error: {e} — {RECONNECT_HINT}")
+        // Its old handle is dead, but it may still be plugged in, such as
+        // when it couldn't be opened again: the presence poll keeps trying.
+        let plugged_in = device
+            .as_ref()
+            .is_some_and(|dev| dev.is_present().unwrap_or(false));
+        let hint = if plugged_in {
+            PLUGGED_IN_HINT
+        } else {
+            RECONNECT_HINT
+        };
+        format!("Device error: {e} — {hint}")
     } else {
         match read_back {
             Some(true) => format!("Device error: {e}. {READ_BACK_NOTE}"),
@@ -2143,7 +2169,8 @@ fn recover_from_failure(
                     // `r` that kept the settings shows a Mute shown ON as OFF
                     // (`keep_read_settings_unread()`).
                     if was_muted && !app.device_state.muted {
-                        busy_status("nothing read, mute OFF")
+                        // "nothing read, " too would take it past 80 columns.
+                        busy_status(BUSY_MUTE_OFF)
                     } else {
                         busy_status("nothing read")
                     }
@@ -2302,13 +2329,16 @@ fn refresh(app: &mut App, device: &mut Option<ShureDevice>) -> Result<()> {
     if is_busy(&read_err) {
         return wait_if_never_read(app, read_err);
     }
+    // Shown disconnected already (the presence poll saw it go), it may have
+    // been replugged since, whatever error the old handle gives now.
+    let was_connected = app.device_connected;
     app.device_connected = !is_disconnect(&read_err);
     // The lock was free, so the screen no longer waits for another shurectl;
     // a reconnect that finds it busy again says so itself.
     app.waiting_for_device = false;
     // A busy reopened handle keeps its type, so `recover_from_failure()`
     // neither re-reads nor loses "press r".
-    let lost = is_disconnect(&read_err);
+    let lost = is_disconnect(&read_err) || !was_connected;
     reconnect(app, device, Reopen::Refresh { lost }).map_err(|e| {
         // The same failure twice (a GET the device doesn't answer) says it
         // once, and a lost device keeps its type, so the status says it
@@ -2327,7 +2357,8 @@ enum Reopen {
     /// The presence poll found an unplugged device back.
     Replugged,
     /// `r`'s read on the old handle failed; `lost` when it found the device
-    /// gone (a HID read or write failed), so it may have been replugged since.
+    /// gone (a HID read or write failed) or the device already showed as
+    /// disconnected, so it may have been replugged since.
     Refresh { lost: bool },
 }
 
@@ -2345,24 +2376,26 @@ fn reconnect(app: &mut App, device: &mut Option<ShureDevice>, why: Reopen) -> Re
         Err(e) => {
             if is_disconnect(&e) {
                 app.device_connected = false;
-            } else if let Reopen::Refresh { lost } = why {
-                if lost {
-                    // The old handle is dead and nothing was read on a new
-                    // one: as after a replug whose readback failed (below),
-                    // which can unmute the mic. The presence poll tries again
-                    // every 2 s, so the status says so first, then why the
-                    // open failed (a udev rule, say): it fits 80 columns.
+                return Err(e);
+            }
+            match why {
+                Reopen::Refresh { lost: false } => {
+                    keep_read_settings_unread(app);
+                    return Err(e);
+                }
+                // The device is back, or may be, and nothing was read on a new
+                // handle: as after a replug whose readback failed (below),
+                // which can unmute the mic, so Mute shows OFF, never Muted
+                // over a live mic. Still disconnected, so the poll tries again.
+                Reopen::Refresh { lost: true } | Reopen::Replugged => {
                     mark_never_read(app, &dev.serial_number, &e);
                     app.device_connected = false;
-                    app.set_err(format!(
-                        "{} disconnected — it reconnects automatically. Couldn't open it again: {e}.",
-                        dev.model.display_name()
-                    ));
-                    return Ok(());
                 }
-                keep_read_settings_unread(app);
             }
-            return Err(e);
+            // The presence poll tries again every 2 s, each time saying the
+            // same, rather than that a read failed, as nothing was opened.
+            app.set_err(reopen_failed_status(dev.model, &e));
+            return Ok(());
         }
     };
     let loaded = if matches!(why, Reopen::Refresh { .. }) {
@@ -2402,7 +2435,7 @@ fn reconnect(app: &mut App, device: &mut Option<ShureDevice>, why: Reopen) -> Re
                 // what a first readback that failed shows.
                 mark_never_read(app, &serial_number, &e);
             } else {
-                app.device_connected = !is_disconnect(&e);
+                // Still connected: a lost device is a new connection, above.
                 keep_read_settings_unread(app);
             }
             if app.waiting_for_device {
@@ -2411,6 +2444,20 @@ fn reconnect(app: &mut App, device: &mut Option<ShureDevice>, why: Reopen) -> Re
             }
             Err(e)
         }
+    }
+}
+
+/// A device that is back but can't be opened (a udev rule, say), while the
+/// presence poll keeps trying. The cause comes before the rest, so it shows on
+/// an 80-column status bar.
+/// Several devices it could be: the poll's retry opens it once the others are
+/// unplugged, so the status says to do that, or to pick one with `--device`.
+fn reopen_failed_status(model: DeviceModel, e: &anyhow::Error) -> String {
+    let name = model.display_name();
+    if e.downcast_ref::<device::Ambiguous>().is_some() {
+        format!("Several {name}s: unplug the others, or restart with --device.")
+    } else {
+        format!("Can't open {name}: {e}. Retrying automatically.")
     }
 }
 
@@ -2459,7 +2506,8 @@ fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
     // Enter meant for it would confirm a Factory Reset or save a rename. The
     // keys still meant for it are held back too (`App::input_cut_short`), or
     // that Enter would toggle Mute instead.
-    app.input_cut_short =
+    // A second call (the presence poll trying again) keeps them held back.
+    app.input_cut_short |=
         app.editing_name() || app.confirming_factory_reset || app.confirming_preset_load.is_some();
     app.confirming_factory_reset = false;
     app.confirming_preset_load = None;
@@ -2499,6 +2547,9 @@ const PRESENCE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Status-bar wording for a lost device, shared by the poll and failed commands.
 const RECONNECT_HINT: &str = "it reconnects automatically when plugged back in.";
+
+/// `RECONNECT_HINT` for a device that is lost but still plugged in.
+const PLUGGED_IN_HINT: &str = "it's still plugged in; shurectl tries to reconnect.";
 
 /// Status-bar note after a failed write whose device was then read again.
 const READ_BACK_NOTE: &str = "Settings read back from the device.";
@@ -3317,7 +3368,7 @@ mod tests {
             device_model: DeviceModel::Mv6Gen2,
             ..App::default()
         };
-        fake.faults_mut(|faults| faults.fail_io = true);
+        fake.unplug();
         let timeout = anyhow::anyhow!("No reply");
         recover_from_failure(
             &mut app,
@@ -3330,6 +3381,21 @@ mod tests {
         assert!(app.state_unread);
         assert!(
             app.status_message.contains(RECONNECT_HINT),
+            "{}",
+            app.status_message
+        );
+        // Still plugged in, with a handle that fails: no "plugged back in".
+        fake.replug();
+        fake.faults_mut(|faults| faults.fail_io = true);
+        recover_from_failure(
+            &mut app,
+            &device,
+            &DeviceAction::SetMute(true),
+            None,
+            &timeout,
+        );
+        assert!(
+            app.status_message.contains(PLUGGED_IN_HINT),
             "{}",
             app.status_message
         );
@@ -4050,10 +4116,7 @@ mod tests {
         for (e, expected) in [
             (
                 &busy,
-                format!(
-                    "{}: nothing read, mute OFF. Press r to retry.",
-                    device::Busy
-                ),
+                format!("{}: mute shown OFF. Press r to retry.", device::Busy),
             ),
             (
                 &timeout,
@@ -4089,6 +4152,26 @@ mod tests {
         // The live poll's first mute read after it fits too (`poll_live()`).
         let read = format!("{STATE_UNREAD_HINT} Mute read: OFF.");
         assert!(read.chars().count() <= STATUS_FIT, "{read}");
+    }
+
+    /// A device that can't be opened again says why on an 80-column status
+    /// bar, on every model: the cause comes right after the model's name.
+    #[test]
+    fn reopen_failure_status_shows_its_cause() {
+        let cause = "Permission denied (os error 13)";
+        for model in MODELS {
+            let status = reopen_failed_status(model, &anyhow::anyhow!(cause));
+            let end = status.find(cause).map_or(usize::MAX, |at| at + cause.len());
+            assert!(end <= STATUS_FIT, "{status}");
+            assert!(status.ends_with("Retrying automatically."), "{status}");
+        }
+        // Several devices it could be: what to do, in full on every model.
+        let several = anyhow::Error::new(device::Ambiguous("more than one".into()));
+        for model in MODELS {
+            let status = reopen_failed_status(model, &several);
+            assert!(status.contains("unplug the others"), "{status}");
+            assert!(status.chars().count() <= STATUS_FIT, "{status}");
+        }
     }
 
     /// A dropped click never pushes "press r" off an 80-column status bar,

@@ -23,6 +23,9 @@ pub enum Target {
     LoadButton,
     CancelButton,
     LoadBox,
+    /// The header's firmware update badge: a click opens the firmware notice,
+    /// as `u` does.
+    FirmwareBadge,
 }
 
 #[derive(Default)]
@@ -82,7 +85,8 @@ impl HitMap {
 /// Clicking outside an edited name cancels via Esc, consuming that click.
 /// Any click cancels a pending factory reset the same way, so confirming stays
 /// keyboard-only and a double-click on the button can never erase the device.
-/// Help stays keyboard-only, preventing click-through.
+/// Help stays keyboard-only, preventing click-through. A click anywhere
+/// closes the firmware notice, and does nothing else.
 pub fn handle_mouse(app: &mut App, event: MouseEvent, hits: &HitMap) -> Option<KeyCode> {
     let left_click = event.kind == MouseEventKind::Down(MouseButton::Left);
     if app.confirming_factory_reset {
@@ -100,13 +104,17 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent, hits: &HitMap) -> Option<K
                 | Target::Tab(_)
                 | Target::Control(_)
                 | Target::Pill(..)
-                | Target::PresetAction(..),
+                | Target::PresetAction(..)
+                | Target::FirmwareBadge,
             )
             | None => Some(KeyCode::Esc),
         };
     }
     if app.help_visible {
         return None;
+    }
+    if app.firmware_notice_open() {
+        return left_click.then_some(KeyCode::Esc);
     }
     if app.editing_name() {
         let name_field = if app.editing_device_name {
@@ -177,6 +185,7 @@ pub fn handle_mouse(app: &mut App, event: MouseEvent, hits: &HitMap) -> Option<K
             }
             armed.then_some(action)
         }
+        Target::FirmwareBadge => (key == KeyCode::Enter).then_some(KeyCode::Char('u')),
         // Only drawn while the load box is open, which returned above.
         Target::LoadButton | Target::CancelButton | Target::LoadBox => None,
     }
@@ -294,7 +303,8 @@ mod tests {
                 | Target::PresetAction(..)
                 | Target::LoadButton
                 | Target::CancelButton
-                | Target::LoadBox => None,
+                | Target::LoadBox
+                | Target::FirmwareBadge => None,
             })
             .nth(index)
     }

@@ -1,0 +1,7 @@
+{"scenario": "firmware-update-demo", "models": "all", "modes": ["demo"]}
+{"latest_firmware": "1.3.0"}
+{"expect": {"screen_not_contains": "UPDATE"}}
+{"key": "u"}
+{"expect": {"firmware_notice": false}}
+{"key": "?"}
+{"expect": {"help_visible": true, "screen_not_contains": "Firmware update details"}}

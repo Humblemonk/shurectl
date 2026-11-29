@@ -675,6 +675,7 @@ fn without_tui_hints(status: &str) -> String {
         .replace(crate::LANDED_HINT, ".")
         .replace(crate::MUTE_UNKNOWN_NOTE, "The mute state is unknown.")
         .replace(crate::RECONNECT_HINT, "the device disconnected.")
+        .replace(crate::PLUGGED_IN_HINT, "the device disconnected.")
         .replace(crate::READ_BACK_NOTE, "The device was read back.")
 }
 

@@ -89,6 +89,7 @@ shurectl --gain +1        # Change gain, mode or a monitor level, or print JSON 
 | `f` | Flatten EQ (zero all bands) — EQ tab, MVX2U Gen 1 and Gen 2 in Manual, and MV6 Gen 2 in Advanced tone |
 | `g` | Gain check (Main tab, Manual mode), as `Enter` on the Level meter does; `Esc` closes it |
 | `r` | Refresh state from device (reconnects right away if it was unplugged and plugged back in) |
+| `u` | Firmware update details, when the header shows `[↑ UPDATE …]`; `u` or `Esc` closes them (MVX2U Gen 2, MV6, MV6 Gen 2, MV7+) |
 | `s` | Save preset (on Presets tab, focused slot) |
 | `d` / `Delete` | Delete preset (on Presets tab, actions row of the focused slot) |
 | `?` | Toggle help overlay |
@@ -205,7 +206,7 @@ on the device itself, not the OS capture volume level. Both can be set independe
 | LED Panel | — | — | — | — | Live Meter, Night Mode | Behavior, Brightness, Theme, custom RGB |
 | Rename device (Info tab) | ✓ | ✓ | ✓ | ✓ | — | ✓ |
 | Factory Reset (Info tab) | — | ✓ | — | ✓ | — | ✓ |
-| Firmware update check (Info tab) | — | ✓ | ✓ | ✓ | — | ✓ |
+| Firmware update check (header and Info tab) | — | ✓ | ✓ | ✓ | — | ✓ |
 
 Every model also has the level meter, the gain check, presets, an Info tab (serial number, device name,
 firmware version), `--demo`, and the command-line options under [Scripting](#scripting)
@@ -264,7 +265,8 @@ author's own usbmon captures.
 
 shurectl does not update device firmware. The firmware-update commands are intentionally
 left out of its protocol implementation, and it never sends them. To update firmware, use
-ShurePlus MOTIV; the Info tab shows the firmware version your device is running and, at
-startup, checks Shure's online firmware archive for a newer one.
+Shure's MOTIV mobile app; the Info tab shows the firmware version your device is running and,
+at startup, checks Shure's online firmware archive for a newer one, which the header then
+shows.
 
 shurectl is not affiliated with or endorsed by Shure Incorporated.

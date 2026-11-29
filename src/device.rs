@@ -177,6 +177,20 @@ impl std::fmt::Display for Disconnected {
 
 impl std::error::Error for Disconnected {}
 
+/// `reopen()` found more than one device that could be this one. It can't
+/// pick: a retry opens it once the others are unplugged, or a restart with
+/// `--device` names one.
+#[derive(Debug)]
+pub struct Ambiguous(pub String);
+
+impl std::fmt::Display for Ambiguous {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Ambiguous {}
+
 /// The MV7 answered that it didn't take a SET: it is locked, or a re-read
 /// showed the setting unchanged. Unlike a timeout or a bare `[Failed]` (which
 /// can also mean the mic already had the value), the old value is certain, so
@@ -271,10 +285,11 @@ impl HidTransport for HidapiTransport {
             [(info, found)] => open_hid(&api, info, *found, "device")
                 .map_err(|e| anyhow!("{}", e.to_string().replace('\n', " "))),
             [] => Err(Disconnected(format!("{} not found", model.display_name())).into()),
-            [_, _, ..] => Err(anyhow!(
+            [_, _, ..] => Err(Ambiguous(format!(
                 "more than one matching {} found; restart shurectl with --device",
                 model.display_name()
-            )),
+            ))
+            .into()),
         }
     }
 }

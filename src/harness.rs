@@ -27,7 +27,7 @@ use crate::app::App;
 use crate::device::ShureDevice;
 use crate::fake_hid::{FakeDevice, LiveField, Packet, PacketKind, hex};
 use crate::mouse::HitMap;
-use crate::protocol::{DeviceModel, DeviceState, InputMode};
+use crate::protocol::{DeviceModel, DeviceState, InputMode, parse_firmware};
 use crate::{LoopState, load_initial_state, presets, step, ui};
 
 /// Every model, by the name `--demo` and scenario headers use.
@@ -408,6 +408,18 @@ impl Harness {
                 self.draw()
             }
             "preset_dir" => self.preset_dir(value.as_str().unwrap_or_default()),
+            "latest_firmware" => {
+                // What the background lookup of Shure's archive would answer,
+                // for every compared model; `null` is a lookup that failed.
+                self.app.latest_firmware = match value {
+                    Value::Null => None,
+                    Value::String(version) if parse_firmware(version).is_some() => {
+                        Some(crate::firmware::newest_for_every_model(version))
+                    }
+                    _ => bail!("\"latest_firmware\" takes a version such as \"1.3.0\", or null"),
+                };
+                self.draw()
+            }
             other => bail!("unknown line \"{other}\""),
         }
     }
@@ -655,6 +667,7 @@ impl Harness {
             "status": app.status_message,
             "status_is_error": app.status_is_error,
             "help_visible": app.help_visible,
+            "firmware_notice": app.firmware_notice_open(),
             "editing": app.editing_name(),
             "name_draft": app.name_draft,
             "confirming_factory_reset": app.confirming_factory_reset,
@@ -786,6 +799,7 @@ impl Harness {
             | "focus"
             | "status_is_error"
             | "help_visible"
+            | "firmware_notice"
             | "editing"
             | "quit"
             | "fits"
@@ -921,7 +935,8 @@ impl Harness {
                 | Target::PresetAction(..)
                 | Target::LoadButton
                 | Target::CancelButton
-                | Target::LoadBox => None,
+                | Target::LoadBox
+                | Target::FirmwareBadge => None,
             }
         };
         let regions = self.hits.regions();

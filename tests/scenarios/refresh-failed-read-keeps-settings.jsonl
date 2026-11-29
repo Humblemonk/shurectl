@@ -24,7 +24,9 @@
 {"expect": {"status": "State refreshed", "status_is_error": false, "state": {"muted": true, "gain_tenths": 240}}}
 {"device": {"fail_io": true, "fail_open": true}}
 {"key": "r"}
-{"expect": {"connected": false, "status": "disconnected — it reconnects automatically. Couldn't open it again: ", "focus": "Mute", "tab": "Main", "state": {"muted": false}, "screen_contains": "Settings not read from the device yet", "screen_not_contains": "● ON"}}
+{"expect": {"connected": false, "status": "Can't open Shure ", "focus": "Mute", "tab": "Main", "state": {"muted": false}, "screen_contains": ["Settings not read from the device yet", "Retrying automatically"], "screen_not_contains": "● ON"}}
+{"tick": 4000}
+{"expect": {"connected": false, "status": "Retrying automatically.", "screen_not_contains": "Couldn't read the settings"}}
 {"device": {"fail_io": false, "fail_open": false}}
 {"tick": 4000}
 {"expect": {"connected": true, "state": {"muted": true, "gain_tenths": 240}, "screen_not_contains": "changed on the device"}}

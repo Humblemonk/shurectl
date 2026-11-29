@@ -202,6 +202,18 @@ fn parse_response(body: &str) -> Result<LatestFirmware> {
     Ok(latest)
 }
 
+/// The archive listing `version` as the newest firmware of every compared
+/// model, for the `--qa` harness's `latest_firmware` line.
+#[cfg(any(test, feature = "qa"))]
+pub fn newest_for_every_model(version: &str) -> LatestFirmware {
+    LatestFirmware {
+        versions: ARCHIVE_ITEMS
+            .iter()
+            .map(|item| (item.to_string(), version.to_string()))
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 pub fn latest_for_tests(versions: &[(&str, &str)]) -> LatestFirmware {
     LatestFirmware {

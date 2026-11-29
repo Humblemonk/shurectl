@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crossterm::event::KeyCode;
 
-use crate::firmware::LatestFirmware;
+use crate::firmware::{FirmwareStatus, LatestFirmware};
 use crate::gain_check::{GainCheck, Listening};
 use crate::meter::{MeterInput, PeakWindow};
 use crate::presets::{PRESET_COUNT, PresetSlot};
@@ -153,6 +153,9 @@ pub enum Focus {
     PresetActions(usize),
     // Info tab
     DeviceName,
+    /// The Firmware row, a focus stop only while an update is available
+    /// (`App::firmware_update()`): Enter opens the firmware notice.
+    Firmware,
     FactoryReset,
 }
 
@@ -188,6 +191,10 @@ pub struct App {
     /// the MV6's unconfirmed Playback Level (#99): their fields hold defaults.
     pub unread_gets: Vec<Vec<u8>>,
     pub help_visible: bool,
+    /// The firmware notice is open: the header's update badge was clicked, or
+    /// `u` or Enter on the Info tab's Firmware row was pressed. Drawn and
+    /// handled only while `firmware_update()` still finds an update.
+    pub firmware_notice_visible: bool,
     /// Which device model is connected. Drives which controls are shown.
     pub device_model: DeviceModel,
     /// Loaded preset slots. `None` means the slot file does not exist yet.
@@ -271,6 +278,7 @@ impl Default for App {
             waiting_for_device: false,
             unread_gets: Vec::new(),
             help_visible: false,
+            firmware_notice_visible: false,
             device_model: DeviceModel::Mvx2u,
             presets: [None, None, None, None],
             preset_unreadable: [false; PRESET_COUNT],
@@ -407,6 +415,58 @@ impl App {
         }
     }
 
+    /// The newest firmware, as Shure's archive writes it, when it is newer than
+    /// what the device runs. `None` before the lookup answers, if it failed, in
+    /// demo mode, on a model the archive isn't compared for, and while the
+    /// installed version is unknown. Also while the settings were never read
+    /// on this connection: the version shown is from before a replug, and the
+    /// device may have been updated meanwhile, as the notice says to do.
+    pub fn firmware_update(&self) -> Option<&str> {
+        if self.settings_never_read {
+            return None;
+        }
+        match self
+            .latest_firmware
+            .as_ref()?
+            .status(self.device_model, &self.device_state.firmware_version)?
+        {
+            FirmwareStatus::UpdateAvailable(newest) => Some(newest),
+            FirmwareStatus::UpToDate => None,
+        }
+    }
+
+    /// Whether the firmware notice shows, and takes the keys.
+    pub fn firmware_notice_open(&self) -> bool {
+        self.firmware_notice_visible && self.firmware_update().is_some()
+    }
+
+    /// The Info tab's controls, in the order they are drawn.
+    fn info_controls(&self) -> Vec<Focus> {
+        [
+            (self.device_model.has_device_rename(), Focus::DeviceName),
+            (self.firmware_update().is_some(), Focus::Firmware),
+            (self.supports_factory_reset(), Focus::FactoryReset),
+        ]
+        .into_iter()
+        .filter_map(|(shown, focus)| shown.then_some(focus))
+        .collect()
+    }
+
+    /// The Info control after (`forward`) or before the focused one, wrapping.
+    /// Focus that isn't on one of them moves to the first.
+    fn info_step(&self, forward: bool) -> Focus {
+        let controls = self.info_controls();
+        let Some(&first) = controls.first() else {
+            return self.focus;
+        };
+        let Some(at) = controls.iter().position(|&focus| focus == self.focus) else {
+            return first;
+        };
+        let count = controls.len();
+        let next = if forward { at + 1 } else { at + count - 1 };
+        controls[next % count]
+    }
+
     /// Returns true when the EQ tab shows the 5 parametric bands. MVX2U Gen 1
     /// and Gen 2 show them in Manual mode (Gen 2 Auto shows the tone slider, Gen 1
     /// Auto locks the tab); the MV6 Gen 2 in its Advanced tone mode. The MV6 and
@@ -540,6 +600,17 @@ impl App {
     /// controls no longer on screen. The Presets tab keeps its focus, so loading
     /// a preset leaves you on its slot.
     pub fn settle_focus(&mut self, mode_before: InputMode) {
+        // A readback that found new firmware takes the update away: the
+        // Firmware row stops being a focus stop and the notice closes.
+        if self.firmware_update().is_none() {
+            self.firmware_notice_visible = false;
+        }
+        if self.active_tab == Tab::Info
+            && let Some(&first) = self.info_controls().first()
+            && !self.info_controls().contains(&self.focus)
+        {
+            self.focus = first;
+        }
         let eq_focus_hidden = match self.focus {
             Focus::Tone => self.eq_bands_shown(),
             Focus::EqBandSelect | Focus::EqGain(_) => !self.eq_bands_shown(),
@@ -693,8 +764,12 @@ impl App {
                 | DeviceModel::Mv6Gen2,
             ) => Focus::LedBehavior,
             (Tab::Presets, _) => Focus::PresetName(0),
-            (Tab::Info, model) if model.has_device_rename() => Focus::DeviceName,
-            (Tab::Info, _) => Focus::FactoryReset,
+            // Models with no Info control keep the old, inert Factory Reset focus.
+            (Tab::Info, _) => self
+                .info_controls()
+                .first()
+                .copied()
+                .unwrap_or(Focus::FactoryReset),
         };
     }
 
@@ -1001,15 +1076,7 @@ impl App {
             }
             (Tab::Presets, _, _, _) => Focus::PresetName(0),
 
-            // Info: Device Name ↔ Factory Reset where both exist.
-            (Tab::Info, Focus::DeviceName, _, _) if self.supports_factory_reset() => {
-                Focus::FactoryReset
-            }
-            (Tab::Info, Focus::FactoryReset, model, _) if model.has_device_rename() => {
-                Focus::DeviceName
-            }
-
-            _ => self.focus,
+            (Tab::Info, _, _, _) => self.info_step(true),
         };
     }
 
@@ -1264,15 +1331,7 @@ impl App {
             (Tab::Presets, Focus::PresetActions(i), _, _) => Focus::PresetName(*i),
             (Tab::Presets, _, _, _) => Focus::PresetName(0),
 
-            // Info: Device Name ↔ Factory Reset where both exist.
-            (Tab::Info, Focus::DeviceName, _, _) if self.supports_factory_reset() => {
-                Focus::FactoryReset
-            }
-            (Tab::Info, Focus::FactoryReset, model, _) if model.has_device_rename() => {
-                Focus::DeviceName
-            }
-
-            _ => self.focus,
+            (Tab::Info, _, _, _) => self.info_step(false),
         };
     }
 
@@ -2006,6 +2065,77 @@ mod tests {
         app.focus = Focus::DeviceName;
         app.focus_next();
         assert_eq!(app.focus, Focus::DeviceName, "the MV6 has no factory reset");
+    }
+
+    /// The Info tab of `model`, its device on 1.2.0.6 and Shure's archive
+    /// listing 1.3.0 for every compared model.
+    fn info_with_update(model: DeviceModel) -> App {
+        let mut app = App {
+            device_model: model,
+            active_tab: Tab::Info,
+            latest_firmware: Some(crate::firmware::newest_for_every_model("1.3.0")),
+            ..App::default()
+        };
+        app.device_state.firmware_version = "1.2.0.6".into();
+        app
+    }
+
+    /// The Firmware row sits between Device Name and Factory Reset, as drawn,
+    /// and is a stop only while an update is available.
+    #[test]
+    fn info_tab_firmware_row_is_a_focus_stop_only_with_an_update() {
+        let mut app = info_with_update(DeviceModel::Mvx2uGen2);
+        assert_focus_cycle(
+            &mut app,
+            &[
+                Focus::DeviceName,
+                Focus::Firmware,
+                Focus::FactoryReset,
+                Focus::DeviceName,
+            ],
+        );
+        let mut mv6 = info_with_update(DeviceModel::Mv6);
+        assert_focus_cycle(
+            &mut mv6,
+            &[Focus::DeviceName, Focus::Firmware, Focus::DeviceName],
+        );
+        // Not compared: never a stop, whatever the archive says.
+        let mut mv7 = info_with_update(DeviceModel::Mv7);
+        mv7.reset_focus_for_tab();
+        assert_eq!(mv7.focus_ring(), vec![Focus::FactoryReset]);
+        app.latest_firmware = None;
+        assert_focus_cycle(
+            &mut app,
+            &[Focus::DeviceName, Focus::FactoryReset, Focus::DeviceName],
+        );
+    }
+
+    /// Never read on this connection, the version shown is from before a
+    /// replug, after which the device may run the update: no badge, no notice.
+    #[test]
+    fn no_firmware_update_shows_while_the_settings_are_unread() {
+        let mut app = info_with_update(DeviceModel::Mvx2uGen2);
+        app.firmware_notice_visible = true;
+        assert_eq!(app.firmware_update(), Some("1.3.0"));
+        app.settings_never_read = true;
+        assert_eq!(app.firmware_update(), None);
+        assert!(!app.firmware_notice_open());
+    }
+
+    /// A readback that finds the update installed closes the notice and moves
+    /// focus off the Firmware row, which is no longer a stop.
+    #[test]
+    fn settle_focus_leaves_the_firmware_row_once_the_update_is_installed() {
+        let mut app = info_with_update(DeviceModel::Mv7Plus);
+        app.focus = Focus::Firmware;
+        app.firmware_notice_visible = true;
+        app.settle_focus(app.device_state.mode);
+        assert_eq!(app.focus, Focus::Firmware, "nothing changed");
+        assert!(app.firmware_notice_open());
+        app.device_state.firmware_version = "1.3.0.4".into();
+        app.settle_focus(app.device_state.mode);
+        assert_eq!(app.focus, Focus::DeviceName);
+        assert!(!app.firmware_notice_visible);
     }
 
     #[test]
