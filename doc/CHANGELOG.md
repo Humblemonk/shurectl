@@ -33,8 +33,13 @@ settings on screen, and a gain step right after a mute button press is no longer
   couldn't read it, the screen kept the settings and Mute from before. So did a mic plugged
   back in that couldn't be opened, which could show Muted while the mic was live. Both now
   show "Settings not read" with Mute OFF until the mic reconnects. If the mic can't be
-  opened, the status says why ("Can't open …") and keeps saying so while shurectl retries,
+  opened, the screen says it isn't connected and offers no Mute, which couldn't reach it,
+  and the status says why ("Can't open …") and keeps saying so while shurectl retries,
   instead of "Couldn't read the settings". All models.
+- If a muted mic was unplugged and plugged back in faster than shurectl noticed, which can
+  unmute it, the screen could keep showing Muted over a live mic until it reconnected. A
+  mic shurectl loses touch with now shows Mute OFF until it reconnects, and the status says
+  "when plugged back in" only when it's really unplugged. All models.
 - After plugging the mic back in while you were typing a name, the status said to press `r`
   while `r` was being ignored. It now says to press Esc first. All models.
 

@@ -93,7 +93,7 @@ CLI step holds one turn from its readback to its write. Per-model detail:
 `.claude/rules/protocol.md`.
 
 **Mute** is a fixed write (`ActionKind`), allowed before a readback in the TUI and CLI, as
-refusing it would leave the mic live (not on the waiting screen: nothing can be sent there). A
+refusing it would leave the mic live (not where nothing can be sent: `App::shows_no_controls()`). A
 mute nothing could read back shows OFF, never Muted over a live mic (`recover_from_failure()`).
 
 **Focus model:** `Tab` is the panel, `Focus` the control in it. `adjust_focused()` (←/→) and
@@ -223,9 +223,10 @@ rather than promoting a lower one.
   only in `from_device_state()`'s `match` for models that have it. Check `#[serde(default)]`
   and `apply_to_device_state()`.
 - **Failed writes**: `recover_from_failure()` puts back the key's `before` snapshot only for
-  a write that clearly didn't land: `Disconnected`, the MV7's `Rejected`, or `Busy` (then
-  unread until `r`, a busy mute OFF). Anything else, `WriteLanded` included, re-reads or marks
-  unread. `step()` writes a pending wheel step first, so a snapshot holds only its own change.
+  a write that clearly didn't land: `Disconnected` (Mute then OFF, as on every loss:
+  `forget_on_loss()`), the MV7's `Rejected`, or `Busy` (then unread until `r`, a busy mute
+  OFF). Anything else, `WriteLanded` included, re-reads or marks unread. `step()` writes a
+  pending wheel step first, so a snapshot holds only its own change.
 - **Model checks**: a wildcard `_` over `DeviceModel` sent the MV6 Gen 2 the wrong EQ
   encoding (a800e26, 2.9.0). See Rust Rules.
 - **Click targets**: `mouse.rs` regions come from drawn rows. Short terminals squash blocks;

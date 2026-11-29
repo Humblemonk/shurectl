@@ -1,0 +1,11 @@
+{"scenario": "unseen-replug-shows-mute-off", "models": "all", "modes": ["fake"]}
+{"device": {"muted": true}}
+{"tick": 1100}
+{"expect": {"state": {"muted": true}, "screen_contains": "● ON"}}
+{"device": "unplug"}
+{"device": "replug"}
+{"tick": 1000}
+{"expect": {"connected": false, "status": "disconnected — it reconnects automatically.", "state": {"muted": false}, "screen_not_contains": "● ON"}}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "status": "Reconnected to", "state": {"muted": true}, "screen_contains": "● ON"}}

@@ -51,10 +51,13 @@ wraps; don't break lines by hand.
 after a replug, or an `r` that found the device gone; `App::settings_never_read`), the
 content area shows a notice instead of the settings (`draw_never_read()`), the other tabs
 lock, and no default or pre-unplug value is drawn as the mic's; Mute shows OFF until the
-live poll reads it. If another shurectl held the device (`App::waiting_for_device`), no
-control shows at all, since nothing could be sent, and the live poll reads everything once
-the device is free; `r` tries for a second. Otherwise the Mute control shows, focused, since
-mute needs no readback. A readback that works clears both.
+live poll reads it. If nothing could be sent (`App::shows_no_controls()`), no control shows
+at all, Mute included, since a mute press that fails leaves the mic live: another shurectl
+holds the device (`App::waiting_for_device`; the live poll reads everything once it is free,
+and `r` tries for a second), or the device isn't connected (one plugged back in that can't be
+opened, or an `r` that lost it; the presence poll keeps trying). Any new path onto this screen
+goes through that check, never a check of its own (maintainer decision 2026-11-29). Otherwise
+the Mute control shows, focused, since mute needs no readback. A readback that works clears both.
 Values put back or left unread after a failed write mid-session were read once, and still show;
 so do they after an `r` that failed on a device that stayed connected, with Mute shown OFF
 (`keep_read_settings_unread()`).
@@ -68,8 +71,9 @@ and 80x24, where Main has 21 content rows and its left column 44 inner columns; 
 Auto Main already uses all 21. Every control, value, warning and click target must show at 80x24.
 Only these may be left out: focus hints, which go through `with_hint()` so they drop whole; the
 status bar's full hint (it falls back to `[?] Help  [q] Quit`); the Info tab's Capabilities
-list; and text whose length the user sets, a saved preset's summary line and a long device name
-in the header. `every_screen_fits_the_min_size` checks the demo states with empty presets, and
+list; the header's S/N while the firmware update badge shows (the Info tab shows it, and it
+gives way first, so the badge never does); and text whose length the user sets, a saved
+preset's summary line and a long device name in the header. `every_screen_fits_the_min_size` checks the demo states with empty presets, and
 compares sets of words, so a word cut in one place passes if it shows elsewhere. Dynamics
 cards go through `draw_card_grid()`, which wraps them onto more rows rather than clip a title.
 

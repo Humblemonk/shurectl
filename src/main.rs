@@ -627,7 +627,7 @@ fn load_initial_state(app: &mut App, device: Option<&ShureDevice>) {
                     app.set_ok(WAITING_FOR_DEVICE);
                 } else if is_disconnect(&e) {
                     // Gone, `r` can't help: it reconnects once plugged back in.
-                    mark_disconnected(app, dev.model);
+                    mark_disconnected(app, dev.model, lost_hint(Some(dev)));
                 } else {
                     app.set_err(never_read_status(app, &e));
                 }
@@ -994,7 +994,7 @@ fn answered<T>(app: &mut App, read: Result<Option<T>>) -> Option<T> {
         Ok(value) => value,
         Err(e) => {
             if is_disconnect(&e) {
-                mark_disconnected(app, app.device_model);
+                mark_disconnected(app, app.device_model, LOST_HINT);
             }
             None
         }
@@ -2111,7 +2111,8 @@ fn recover_from_failure(
         app.mute_unconfirmed = true;
     }
     if gone {
-        app.device_connected = false;
+        // Whatever was put back, Mute shows OFF.
+        forget_on_loss(app);
     }
     // A landed write's note says what happened; the cause under it (Busy, a
     // lost device, a timeout) says why the read after it failed. Unread,
@@ -2134,17 +2135,7 @@ fn recover_from_failure(
         e.to_string()
     };
     app.set_err(if gone {
-        // Its old handle is dead, but it may still be plugged in, such as
-        // when it couldn't be opened again: the presence poll keeps trying.
-        let plugged_in = device
-            .as_ref()
-            .is_some_and(|dev| dev.is_present().unwrap_or(false));
-        let hint = if plugged_in {
-            PLUGGED_IN_HINT
-        } else {
-            RECONNECT_HINT
-        };
-        format!("Device error: {e} — {hint}")
+        format!("Device error: {e} — {}", lost_hint(device.as_ref()))
     } else {
         match read_back {
             Some(true) => format!("Device error: {e}. {READ_BACK_NOTE}"),
@@ -2548,8 +2539,10 @@ const PRESENCE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Status-bar wording for a lost device, shared by the poll and failed commands.
 const RECONNECT_HINT: &str = "it reconnects automatically when plugged back in.";
 
-/// `RECONNECT_HINT` for a device that is lost but still plugged in.
-const PLUGGED_IN_HINT: &str = "it's still plugged in; shurectl tries to reconnect.";
+/// `RECONNECT_HINT` for a write or read that found the old handle dead. Not
+/// "when plugged back in": it may still be plugged in (replugged unseen, or
+/// unopenable), and the OS device list can lag an unplug, so it can't tell.
+const LOST_HINT: &str = "it reconnects automatically.";
 
 /// Status-bar note after a failed write whose device was then read again.
 const READ_BACK_NOTE: &str = "Settings read back from the device.";
@@ -2611,19 +2604,38 @@ fn poll_presence(app: &mut App, device: &mut Option<ShureDevice>, seen_back: &mu
     };
     match poll_step(app.device_connected, present, *seen_back) {
         PollStep::Nothing | PollStep::WaitForBoot => {}
-        PollStep::MarkDisconnected => mark_disconnected(app, dev.model),
+        // The OS device list no longer has it: unplugged.
+        PollStep::MarkDisconnected => mark_disconnected(app, dev.model, RECONNECT_HINT),
         PollStep::Reconnect => apply_action(app, device, DeviceAction::Reconnect, None),
     }
     *seen_back = present && !app.device_connected;
 }
 
-/// Show the device as lost, found by a poll rather than a command.
-fn mark_disconnected(app: &mut App, model: DeviceModel) {
+/// Show the device as lost, found by a poll rather than a command, with
+/// `lost_hint()`'s hint.
+fn mark_disconnected(app: &mut App, model: DeviceModel, hint: &str) {
+    forget_on_loss(app);
+    app.set_err(format!("{} disconnected — {hint}", model.display_name()));
+}
+
+/// The device is lost. It may have been replugged with nothing noticing,
+/// which can unmute the mic (MVX2U Gen 2, 3 of 3 tries, 2026-11-20), so
+/// whatever the screen held, Mute shows OFF, never Muted over a live mic, and
+/// the rest is unread until a reconnect reads it.
+fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
-    app.set_err(format!(
-        "{} disconnected — {RECONNECT_HINT}",
-        model.display_name()
-    ));
+    keep_read_settings_unread(app);
+}
+
+/// The hint for a lost device: "when plugged back in" only when the OS
+/// device list no longer has it. Still listed, it may have been replugged
+/// unseen or be one that can't be opened, or the list may lag the unplug; so
+/// that, or a list that can't be read, gets the hint that is never wrong.
+fn lost_hint(device: Option<&ShureDevice>) -> &'static str {
+    match device.map(ShureDevice::is_present) {
+        Some(Ok(false)) => RECONNECT_HINT,
+        Some(Ok(true) | Err(_)) | None => LOST_HINT,
+    }
 }
 
 /// How often the event loop reads what a script can change (`poll_live()`).
@@ -2677,7 +2689,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
     let live = match read {
         Ok(live) => live,
         Err(e) if is_disconnect(&e) => {
-            mark_disconnected(app, dev.model);
+            mark_disconnected(app, dev.model, lost_hint(Some(dev)));
             return None;
         }
         // Anything else leaves the values unknown for now, not changed.
@@ -2728,7 +2740,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         // then names the re-read's values, which are what the screen shows.
         if let Err(e) = reload_state(app, dev) {
             if is_disconnect(&e) {
-                mark_disconnected(app, dev.model);
+                mark_disconnected(app, dev.model, lost_hint(Some(dev)));
                 return None;
             }
             // The other values came from before the failed readback, so only
@@ -3368,7 +3380,7 @@ mod tests {
             device_model: DeviceModel::Mv6Gen2,
             ..App::default()
         };
-        fake.unplug();
+        fake.faults_mut(|faults| faults.fail_io = true);
         let timeout = anyhow::anyhow!("No reply");
         recover_from_failure(
             &mut app,
@@ -3379,26 +3391,40 @@ mod tests {
         );
         assert!(!app.device_connected);
         assert!(app.state_unread);
+        // Not "when plugged back in": it may still be (`LOST_HINT`).
         assert!(
-            app.status_message.contains(RECONNECT_HINT),
+            app.status_message.contains(LOST_HINT),
             "{}",
             app.status_message
         );
-        // Still plugged in, with a handle that fails: no "plugged back in".
-        fake.replug();
-        fake.faults_mut(|faults| faults.fail_io = true);
+    }
+
+    /// A write that finds the device gone may follow a replug nothing saw,
+    /// which can unmute the mic: the Muted its snapshot holds isn't put back.
+    #[test]
+    fn a_write_that_finds_the_device_gone_shows_mute_off() {
+        let before = DeviceState {
+            muted: true,
+            gain_tenths: 240,
+            ..DeviceState::default()
+        };
+        let mut app = App {
+            device_model: DeviceModel::Mvx2uGen2,
+            device_state: before.clone(),
+            ..App::default()
+        };
+        app.device_state.gain_tenths = 255;
+        let gone = anyhow::Error::new(device::Disconnected("gone".into()));
         recover_from_failure(
             &mut app,
-            &device,
-            &DeviceAction::SetMute(true),
-            None,
-            &timeout,
+            &None,
+            &DeviceAction::SetGain(255),
+            Some(before),
+            &gone,
         );
-        assert!(
-            app.status_message.contains(PLUGGED_IN_HINT),
-            "{}",
-            app.status_message
-        );
+        assert_eq!(app.device_state.gain_tenths, 240, "the step is undone");
+        assert!(!app.device_state.muted && app.mute_unconfirmed && app.state_unread);
+        assert!(!app.device_connected);
     }
 
     /// The live poll only announces a change it can tell is one: while the
@@ -3574,12 +3600,15 @@ mod tests {
                 "{model:?}: r: {}",
                 app.status_message
             );
+            // Unplugged, nothing can be sent either: still no Mute
+            // (maintainer decision 2026-11-29).
             let mut app = waiting(model);
             app.device_connected = false;
             assert!(!app.is_waiting_for_device(), "{model:?}");
+            assert!(app.shows_no_controls(), "{model:?}");
             assert!(
-                app.toggle_focused().is_some(),
-                "{model:?}: Mute shows unplugged"
+                app.toggle_focused().is_none(),
+                "{model:?}: no Mute while unplugged"
             );
         }
     }

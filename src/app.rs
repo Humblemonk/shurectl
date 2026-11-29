@@ -682,6 +682,15 @@ impl App {
         self.waiting_for_device && self.device_connected
     }
 
+    /// Nothing could be sent, so no control shows, not even Mute: another
+    /// shurectl holds the device, or the settings were never read on a device
+    /// that isn't connected (one plugged back in that can't be opened, or an
+    /// `r` that lost it). The never-read screen offers Mute only to a device
+    /// that can take it, since a mute press that fails leaves the mic live.
+    pub fn shows_no_controls(&self) -> bool {
+        self.is_waiting_for_device() || (self.settings_never_read && !self.device_connected)
+    }
+
     /// Select a visible, available tab (shared by keyboard and mouse navigation).
     pub fn select_tab(&mut self, tab: Tab) {
         // Re-selecting the active tab (a click on its label) keeps focus.
@@ -1368,8 +1377,7 @@ impl App {
     // ── Value adjustment helpers ──────────────────────────────────────────────
     /// Increment the focused parameter by `delta` (usually ±1).
     pub fn adjust_focused(&mut self, delta: i32) -> Option<DeviceAction> {
-        // No control shows while waiting for another shurectl.
-        if self.is_waiting_for_device() {
+        if self.shows_no_controls() {
             return None;
         }
         match self.focus {
@@ -1568,9 +1576,7 @@ impl App {
     /// Every press goes to the control focused now, so a control whose toggle
     /// moves focus (Mode) must never be more than one press from any option.
     pub fn toggle_focused(&mut self) -> Option<DeviceAction> {
-        // No control shows while waiting for another shurectl: nothing
-        // could be sent, Mute included, while it holds the device.
-        if self.is_waiting_for_device() {
+        if self.shows_no_controls() {
             return None;
         }
         let mut action = None;

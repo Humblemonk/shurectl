@@ -453,8 +453,8 @@ fn draw_status(f: &mut UiFrame, app: &App, area: Rect) {
         // Keys meant for what the reconnect closed are held until Esc
         // (`App::input_cut_short`), so offer nothing else.
         (" [Esc] Continue", " [Esc] Continue", C_ACCENT)
-    } else if app.is_waiting_for_device() {
-        // No control to adjust; `r` tries for the device for a second.
+    } else if app.shows_no_controls() {
+        // No control to adjust; `r` tries for the device again.
         (
             " [r] Retry  [?] Help  [q] Quit",
             " [?] Help  [q] Quit",
@@ -2553,16 +2553,27 @@ fn draw_never_read(f: &mut UiFrame, app: &App, area: Rect) {
             Style::default().fg(C_WARN).add_modifier(Modifier::BOLD),
         ))
     };
-    if app.is_waiting_for_device() {
+    // Nothing could be sent (`App::shows_no_controls()`): no Mute either.
+    if app.shows_no_controls() {
         let notice = Layout::vertical([Constraint::Min(0)])
             .horizontal_margin(1)
             .split(area)[0];
-        let lines = vec![
-            Line::from(""),
-            heading("Another shurectl is using the device"),
-            Line::from(""),
-            dim("Your settings show here as soon as it is done."),
-        ];
+        let lines = if app.is_waiting_for_device() {
+            vec![
+                Line::from(""),
+                heading("Another shurectl is using the device"),
+                Line::from(""),
+                dim("Your settings show here as soon as it is done."),
+            ]
+        } else {
+            vec![
+                Line::from(""),
+                heading("The device isn't connected"),
+                Line::from(""),
+                dim("Nothing can be sent to it, Mute included."),
+                dim("Your settings show here once shurectl reconnects."),
+            ]
+        };
         render_notice(f, notice, lines);
         return;
     }
@@ -3901,10 +3912,8 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, ar
         help_row("Enter (on actions)", "Load preset (shows changes first)"),
         help_row("s", "Save current settings to slot"),
         help_row("d / Delete", "Delete preset"),
-    ]);
-    // With the `u` row the overlay fills 80x24, so the footer loses its spacer.
-    lines.extend((!firmware_key).then(|| Line::from("")));
-    lines.extend([
+        // No spacer above: with the `u` row the overlay fills 80x24, and
+        // every model keeps one layout.
         Line::from(Span::styled(
             "  Click: focus; click again: toggle or pick",
             Style::default().fg(C_DIM),
@@ -4768,6 +4777,15 @@ mod tests {
                 ..App::default()
             };
             visit(&format!("{model:?} waiting for device"), &waiting);
+            let unreachable = App {
+                device_model: model,
+                settings_never_read: true,
+                device_connected: false,
+                state_unread: true,
+                focus: Focus::Mute,
+                ..App::default()
+            };
+            visit(&format!("{model:?} never read disconnected"), &unreachable);
             for (name, check) in gain_check_states() {
                 let mut app = App {
                     device_model: model,

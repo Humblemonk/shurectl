@@ -9,7 +9,9 @@
 {"device": "replug"}
 {"tick": 2000}
 {"tick": 2000}
-{"expect": {"connected": false, "status": "Retrying automatically.", "state": {"muted": false}, "focus": "Mute", "screen_contains": "Settings not read from the device yet", "screen_not_contains": "● ON"}}
+{"expect": {"connected": false, "status": "Retrying automatically.", "state": {"muted": false}, "screen_contains": "The device isn't connected", "screen_not_contains": ["● ON", "Mute:", "[Enter] Mute"]}}
+{"key": "Enter"}
+{"expect": {"no_packets": true, "state": {"muted": false}, "status": "Retrying automatically."}}
 {"tick": 2000}
 {"expect": {"connected": false, "status": "Retrying automatically.", "state": {"muted": false}}}
 {"device": {"fail_open": false}}
