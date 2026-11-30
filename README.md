@@ -89,7 +89,7 @@ shurectl --gain +1        # Change gain, mode or a monitor level, or print JSON 
 | `f` | Flatten EQ (zero all bands) — EQ tab, MVX2U Gen 1 and Gen 2 in Manual, and MV6 Gen 2 in Advanced tone |
 | `g` | Gain check (Main tab, Manual mode), as `Enter` on the Level meter does; `Esc` closes it |
 | `r` | Refresh state from device (reconnects right away if it was unplugged and plugged back in) |
-| `u` | Firmware update details, when the header shows `[↑ UPDATE …]`; `u` or `Esc` closes them (MVX2U Gen 2, MV6, MV6 Gen 2, MV7+) |
+| `u` | Firmware update details, when the header shows `[↑ UPDATE …]`; `u`, `Esc` or a click closes them (MVX2U Gen 2, MV6, MV6 Gen 2, MV7+) |
 | `s` | Save preset (on Presets tab, focused slot) |
 | `d` / `Delete` | Delete preset (on Presets tab, actions row of the focused slot) |
 | `?` | Toggle help overlay |

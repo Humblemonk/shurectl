@@ -180,8 +180,8 @@ pub struct App {
     /// The settings were never read on this connection: the first readback
     /// failed, so `device_state` holds defaults that were never the mic's.
     /// Until a readback works the content area shows a notice instead
-    /// (`ui.rs::draw_never_read()`), with Mute unless `waiting_for_device`,
-    /// and the other tabs are locked.
+    /// (`ui.rs::draw_never_read()`), with Mute only where it can be sent
+    /// (not when `shows_no_controls()`), and the other tabs are locked.
     pub settings_never_read: bool,
     /// The first readback found another shurectl holding the device: no
     /// control shows (not even Mute, which couldn't be sent either), and the
@@ -418,11 +418,12 @@ impl App {
     /// The newest firmware, as Shure's archive writes it, when it is newer than
     /// what the device runs. `None` before the lookup answers, if it failed, in
     /// demo mode, on a model the archive isn't compared for, and while the
-    /// installed version is unknown. Also while the settings were never read
-    /// on this connection: the version shown is from before a replug, and the
-    /// device may have been updated meanwhile, as the notice says to do.
+    /// installed version is unknown. Also while the device is disconnected or
+    /// its settings were never read on this connection: the version shown is
+    /// from before an unplug, and the device may be being updated meanwhile,
+    /// as the notice says to do.
     pub fn firmware_update(&self) -> Option<&str> {
-        if self.settings_never_read {
+        if self.settings_never_read || !self.device_connected {
             return None;
         }
         match self
@@ -1928,7 +1929,8 @@ pub const WAITING_FOR_DEVICE: &str =
 
 /// Status for a write refused because the device's settings haven't been read,
 /// and the TUI's note after a mute that still goes through then.
-pub const STATE_UNREAD_HINT: &str = "Settings not read from the device yet — press r to retry.";
+/// `main.rs::unread_hint()` words it with Esc first, as one phrase.
+pub const STATE_UNREAD_HINT: &str = "Settings not read yet — press r to retry.";
 
 /// Status for `g` outside Manual mode.
 const GAIN_CHECK_AUTO: &str =
@@ -2116,16 +2118,21 @@ mod tests {
         );
     }
 
-    /// Never read on this connection, the version shown is from before a
-    /// replug, after which the device may run the update: no badge, no notice.
+    /// Never read on this connection, or unplugged, the version shown is from
+    /// before an unplug, after which the device may run the update: no badge,
+    /// no notice.
     #[test]
-    fn no_firmware_update_shows_while_the_settings_are_unread() {
+    fn no_firmware_update_shows_while_the_settings_are_unread_or_unplugged() {
         let mut app = info_with_update(DeviceModel::Mvx2uGen2);
         app.firmware_notice_visible = true;
         assert_eq!(app.firmware_update(), Some("1.3.0"));
         app.settings_never_read = true;
         assert_eq!(app.firmware_update(), None);
         assert!(!app.firmware_notice_open());
+        // Unplugged after a read, perhaps to be updated on the phone.
+        app.settings_never_read = false;
+        app.device_connected = false;
+        assert_eq!(app.firmware_update(), None);
     }
 
     /// A readback that finds the update installed closes the notice and moves

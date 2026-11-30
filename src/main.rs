@@ -2168,7 +2168,8 @@ fn recover_from_failure(
                 }
             },
             // A reconnect after a replug, or an `r` that lost the device, whose
-            // readback failed shows Mute alone.
+            // readback failed shows the never-read notice: with Mute alone
+            // where it can be sent (`App::shows_no_controls()`).
             None if app.settings_never_read && !gone && matches!(kind, ActionKind::Connection) => {
                 never_read_status(app, &e)
             }
@@ -2479,10 +2480,12 @@ fn unreadable_preset_note(index: usize) -> String {
 }
 
 /// A readback on a new connection (startup, or a reconnect) failed, so
-/// nothing shown came from it: show the Mute control alone
-/// (`App::settings_never_read`), as OFF until the live poll reads it, since
-/// Muted over a live mic is the worse mistake. Busy waits for the other
-/// shurectl instead, showing no control (`App::waiting_for_device`).
+/// nothing shown came from it: show the never-read notice
+/// (`App::settings_never_read`), with Mute OFF until the live poll reads it,
+/// since Muted over a live mic is the worse mistake. The Mute control shows
+/// only where it can be sent: not while another shurectl holds the device
+/// (`App::waiting_for_device`), nor while it isn't connected
+/// (`App::shows_no_controls()`).
 fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
     app.device_connected = !is_disconnect(e);
     app.state_unread = true;
@@ -2580,10 +2583,15 @@ enum PollStep {
 
 /// Decide a presence poll from whether the app thinks the device is connected,
 /// whether it is plugged in now, and whether the previous poll already saw it
-/// plugged back in.
+/// plugged back in. Seen back and now gone again (one that couldn't be
+/// opened, then unplugged) is marked disconnected anew, so the status says it
+/// was unplugged rather than that it is retrying. The picker acts only on
+/// `Reconnect`.
 fn poll_step(connected: bool, present: bool, seen_back: bool) -> PollStep {
     match (connected, present) {
-        (true, true) | (false, false) => PollStep::Nothing,
+        (true, true) => PollStep::Nothing,
+        (false, false) if seen_back => PollStep::MarkDisconnected,
+        (false, false) => PollStep::Nothing,
         (true, false) => PollStep::MarkDisconnected,
         (false, true) if seen_back => PollStep::Reconnect,
         (false, true) => PollStep::WaitForBoot,
@@ -2619,12 +2627,20 @@ fn mark_disconnected(app: &mut App, model: DeviceModel, hint: &str) {
 }
 
 /// The device is lost. It may have been replugged with nothing noticing,
-/// which can unmute the mic (MVX2U Gen 2, 3 of 3 tries, 2026-11-20), so
-/// whatever the screen held, Mute shows OFF, never Muted over a live mic, and
-/// the rest is unread until a reconnect reads it.
+/// which can unmute the mic (MVX2U Gen 2, 3 of 3 tries, 2026-11-20;
+/// unconfirmed on other models), so whatever the screen held, Mute shows OFF,
+/// never Muted over a live mic. The other settings were read before the loss
+/// and stay as they are: writes then fail as disconnected, saying it
+/// reconnects, and `s` still saves them. Every way back reads everything
+/// (`reload_state()`) before the live poll runs, so the poll never meets the
+/// unconfirmed mute without the settings unread (`poll_live()`).
 fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
-    keep_read_settings_unread(app);
+    app.device_state.muted = false;
+    app.mute_unconfirmed = true;
+    // It may be being updated (the notice says to unplug it for that), and
+    // a notice still open would reopen by itself at the reconnect.
+    app.firmware_notice_visible = false;
 }
 
 /// The hint for a lost device: "when plugged back in" only when the OS
@@ -2861,6 +2877,7 @@ fn note_unread(app: &mut App) {
 /// (`App::input_cut_short`), so Esc comes first, as in `never_read_status()`.
 fn unread_hint(app: &App) -> &'static str {
     if app.input_cut_short {
+        // `STATE_UNREAD_HINT` with Esc first.
         "Settings not read yet — press Esc, then r to retry."
     } else {
         STATE_UNREAD_HINT
@@ -3423,7 +3440,10 @@ mod tests {
             &gone,
         );
         assert_eq!(app.device_state.gain_tenths, 240, "the step is undone");
-        assert!(!app.device_state.muted && app.mute_unconfirmed && app.state_unread);
+        assert!(!app.device_state.muted && app.mute_unconfirmed);
+        // The rest was read before the loss: still saved by `s`, and a
+        // write fails as disconnected rather than asking for `r`.
+        assert!(!app.state_unread);
         assert!(!app.device_connected);
     }
 
@@ -4917,7 +4937,7 @@ mod tests {
             (true, true, false, Nothing),
             (true, false, false, MarkDisconnected),
             (false, false, false, Nothing),
-            (false, false, true, Nothing),
+            (false, false, true, MarkDisconnected),
             (false, true, false, WaitForBoot),
             (false, true, true, Reconnect),
         ] {

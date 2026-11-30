@@ -14,6 +14,11 @@
 {"expect": {"no_packets": true, "state": {"muted": false}, "status": "Retrying automatically."}}
 {"tick": 2000}
 {"expect": {"connected": false, "status": "Retrying automatically.", "state": {"muted": false}}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false, "status": "disconnected — it reconnects automatically when plugged back in.", "screen_contains": "The device isn't connected"}}
+{"device": "replug"}
+{"tick": 2000}
 {"device": {"fail_open": false}}
 {"tick": 2000}
 {"expect": {"connected": true, "status": "Reconnected to", "state": {"muted": true}}}

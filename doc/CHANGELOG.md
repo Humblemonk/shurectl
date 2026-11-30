@@ -6,16 +6,17 @@ have, run `shurectl -V` or open the Info tab.
 
 Releases that need you to do something after upgrading have an **Upgrading** note.
 
-## 2.19.1 — 2026-11-29
+## 2.20.0 — 2026-11-29
 
-The header now says when a firmware update is out, a failed `r` no longer throws away the
-settings on screen, and a gain step right after a mute button press is no longer dropped.
+The header now says when a firmware update is out, a mic shurectl loses touch with no longer
+shows Muted when it may be live, a failed `r` no longer throws away the settings on screen,
+and a gain step right after a mute button press is no longer dropped.
 
 ### Added
 
 - When newer firmware is out for your device, the header shows `[↑ UPDATE x.y.z]`. Click
   it, press `u`, or press Enter on the Info tab's Firmware row to see the installed and
-  latest versions and how to update with the MOTIV mobile app; `u` or Esc closes it. MVX2U
+  latest versions and how to update with the MOTIV mobile app; `u`, Esc or a click closes it. MVX2U
   Gen 2, MV6, MV6 Gen 2 and MV7+.
 
 ### Fixed
@@ -36,10 +37,11 @@ settings on screen, and a gain step right after a mute button press is no longer
   opened, the screen says it isn't connected and offers no Mute, which couldn't reach it,
   and the status says why ("Can't open …") and keeps saying so while shurectl retries,
   instead of "Couldn't read the settings". All models.
-- If a muted mic was unplugged and plugged back in faster than shurectl noticed, which can
-  unmute it, the screen could keep showing Muted over a live mic until it reconnected. A
-  mic shurectl loses touch with now shows Mute OFF until it reconnects, and the status says
-  "when plugged back in" only when it's really unplugged. All models.
+- If a muted mic was unplugged and plugged back in faster than shurectl noticed, the screen
+  could keep showing Muted until it reconnected, though the replug may have unmuted it (seen
+  on the MVX2U Gen 2; unconfirmed on other models). A mic shurectl loses touch with now
+  shows Mute OFF until it reconnects, and the status says "when plugged back in" only when
+  it's really unplugged. All models.
 - After plugging the mic back in while you were typing a name, the status said to press `r`
   while `r` was being ignored. It now says to press Esc first. All models.
 

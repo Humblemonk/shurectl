@@ -6,6 +6,10 @@
 {"device": "replug"}
 {"tick": 1000}
 {"expect": {"connected": false, "status": "disconnected — it reconnects automatically.", "state": {"muted": false}, "screen_not_contains": "● ON"}}
+{"click_on": "Presets"}
+{"key": "s"}
+{"expect": {"tab": "Presets", "status": "Saved to ", "status_is_error": false, "no_packets": true}}
+{"click_on": "Main"}
 {"tick": 2000}
 {"tick": 2000}
 {"expect": {"connected": true, "status": "Reconnected to", "state": {"muted": true}, "screen_contains": "● ON"}}

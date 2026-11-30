@@ -10,4 +10,4 @@
 {"expect": {"focus": "Gain", "status": "Gain → 23 dB", "state": {"gain_tenths": 230}}}
 {"device": {"gain_tenths": 1000}}
 {"key": "r"}
-{"expect": {"status_is_error": true, "status": "is above the", "screen_contains": "Settings not read from the device yet"}}
+{"expect": {"status_is_error": true, "status": "is above the", "screen_contains": "Settings not read yet — press r to retry."}}

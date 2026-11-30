@@ -3479,14 +3479,14 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
             Some(FirmwareStatus::UpToDate) => {
                 row.push(Span::styled("  Up to date", Style::default().fg(C_SUCCESS)));
             }
-            // Focused, the hint takes the room of "in the MOTIV app", which the
-            // notice it opens says, so it shows at 80 columns: focus mustn't
-            // rely on the lime value alone.
+            // Focused, the hint takes the room of "in the MOTIV mobile app",
+            // which the notice it opens says, so it shows at 80 columns: focus
+            // mustn't rely on the lime value alone.
             Some(FirmwareStatus::UpdateAvailable(newest)) => row.push(Span::styled(
                 if focused {
                     format!("  Update {newest} available")
                 } else {
-                    format!("  Update {newest} available in the MOTIV app")
+                    format!("  Update {newest} available in the MOTIV mobile app")
                 },
                 Style::default().fg(C_WARN),
             )),
@@ -4552,7 +4552,10 @@ mod tests {
         };
         for model in MODELS {
             for (installed, status) in [
-                ("1.11.0.123", "Update 1.12.0 available in the MOTIV app"),
+                (
+                    "1.11.0.123",
+                    "Update 1.12.0 available in the MOTIV mobile app",
+                ),
                 ("1.12.0.123", "Up to date"),
             ] {
                 let app = App {
