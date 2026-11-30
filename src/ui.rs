@@ -3918,8 +3918,8 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, ar
         help_row("Enter (on actions)", "Load preset (shows changes first)"),
         help_row("s", "Save current settings to slot"),
         help_row("d / Delete", "Delete preset"),
-        // No spacer above: with the `u` row the overlay fills 80x24, and
-        // every model keeps one layout.
+        // No spacer above on any model: with the `u` row the overlay fills
+        // 80x24, and without it the footer stays where it is elsewhere.
         Line::from(Span::styled(
             "  Click: focus; click again: toggle or pick",
             Style::default().fg(C_DIM),

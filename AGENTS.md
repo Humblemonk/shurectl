@@ -80,7 +80,7 @@ State changes still apply; only HID writes are skipped. Demo mode must stay full
 **Connection state:** `poll_presence()` checks the OS device list every 2 s, with no HID
 traffic. A device back is reconnected a poll later via `DeviceAction::Reconnect` (`r` does it
 now), so `apply_action()` stays the only writer. Only a `device::Disconnected` error marks it
-disconnected; one that refuses a command stays connected.
+disconnected (then only Mute is sent: `refused_while_disconnected()`); a refusal doesn't.
 
 **Live poll:** `poll_live()` reads mute, mode, gain and the monitor levels every second
 while connected (`read_live()`), skipping a turn while another shurectl holds the device, so

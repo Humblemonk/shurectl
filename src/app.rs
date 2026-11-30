@@ -259,6 +259,10 @@ pub struct App {
     /// the meter isn't on the device's own input, so the event loop starts the
     /// meter on the device's input again.
     pub meter_restart_pending: bool,
+    /// The last reopen of the device failed and the status says so ("Can't
+    /// open …"). The presence poll then treats it as seen plugged in, so an
+    /// unplug right after an `r` that lost it still says it was unplugged.
+    pub reopen_failing: bool,
 }
 
 impl Default for App {
@@ -300,6 +304,7 @@ impl Default for App {
             meter_unavailable: false,
             meter_input: None,
             meter_restart_pending: false,
+            reopen_failing: false,
         }
     }
 }
@@ -686,6 +691,21 @@ impl App {
     /// then why nothing is read, and a replug reads it or waits again.
     pub fn is_waiting_for_device(&self) -> bool {
         self.waiting_for_device && self.device_connected
+    }
+
+    /// Shown disconnected, outside demo mode: writes other than mute are
+    /// refused before anything is sent (`main.rs::refused_while_disconnected()`).
+    pub fn shown_disconnected(&self) -> bool {
+        !self.device_connected && !self.demo_mode
+    }
+
+    /// The status for a write refused while the device is shown disconnected.
+    /// No reconnect hint: the status that marked it lost gave the right one.
+    pub fn disconnected_refusal(&self) -> String {
+        format!(
+            "Nothing sent: {} is disconnected.",
+            self.device_model.display_name()
+        )
     }
 
     /// Nothing could be sent, so no control shows, not even Mute: another
@@ -1792,7 +1812,9 @@ impl App {
             // Not before a readback: it would compare against defaults.
             Focus::PresetActions(i) => {
                 if self.presets[i].is_some() {
-                    if self.state_unread {
+                    if self.shown_disconnected() {
+                        self.set_err(self.disconnected_refusal());
+                    } else if self.state_unread {
                         self.set_err(STATE_UNREAD_HINT);
                     } else {
                         self.confirming_preset_load = Some(i);

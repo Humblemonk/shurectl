@@ -42,6 +42,11 @@ on screen, and a gain step right after a mute button press is no longer dropped.
   it (seen on the MVX2U Gen 2; unconfirmed on other models). A device shurectl loses touch
   with now shows Mute OFF until it reconnects, and the status says "when plugged back in"
   only when it's really unplugged. All models.
+- While the device showed as disconnected, a gain or level step was sent from the value
+  last read, with no read first, and other changes were tried and failed. Now nothing but
+  Mute is sent until it reconnects, and the status says so ("Nothing sent: … is
+  disconnected"); the settings stay on screen and `s` still saves them. Mute is still
+  tried, so a device that is really still connected can always be muted. All models.
 - After plugging the device back in while you were typing a name, the status said to press
   `r` while `r` was being ignored. It now says to press Esc first. All models.
 
