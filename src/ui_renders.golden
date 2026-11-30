@@ -219,7 +219,7 @@ Mvx2uGen2 preset load changes 223b1b6af3ef36d3
 Mvx2uGen2 preset load matches 1a0b8a294848ffe4
 Mvx2uGen2 firmware update main 9f86eda24b5cece7
 Mvx2uGen2 firmware update info 24887f04a911f90c
-Mvx2uGen2 firmware update notice a09fb5c059d90ba5
+Mvx2uGen2 firmware update notice 53699ead058b0ee2
 Mv6 Manual adv=false muted=false locked=false Main band=0 Gain 12240c7aa8aa74d2
 Mv6 Manual adv=false muted=false locked=false Main band=0 GainLock 8dc72ad468668312
 Mv6 Manual adv=false muted=false locked=false Main band=0 GainCheck 7d1f31290c23862d
@@ -316,7 +316,7 @@ Mv6 preset load changes 2166663f742a443e
 Mv6 preset load matches 6a18e5db7b84209d
 Mv6 firmware update main ddbb233838ec65a5
 Mv6 firmware update info 0802c1d79c0e7111
-Mv6 firmware update notice 6c83a2c7fe8722cb
+Mv6 firmware update notice 41dbfeeedb800df2
 Mv6Gen2 Manual adv=false muted=false locked=false Main band=0 Gain 5049256cd69e8451
 Mv6Gen2 Manual adv=false muted=false locked=false Main band=0 GainLock 0a0ed72f2fd321d5
 Mv6Gen2 Manual adv=false muted=false locked=false Main band=0 GainCheck 24b6c83f6a5730d8
@@ -539,7 +539,7 @@ Mv6Gen2 preset load changes 196c2e7fe4f00b8a
 Mv6Gen2 preset load matches 5feff800cc31b455
 Mv6Gen2 firmware update main 94cdba4492385c9f
 Mv6Gen2 firmware update info 7fa7f8011e85f769
-Mv6Gen2 firmware update notice 9397787ddc2b4266
+Mv6Gen2 firmware update notice d911091c2a89a1d3
 Mv7 Manual adv=false muted=false locked=false Main band=0 Gain 68d6af982c685069
 Mv7 Manual adv=false muted=false locked=false Main band=0 GainCheck 859cd33474057b00
 Mv7 Manual adv=false muted=false locked=false Main band=0 MonitorMix 608dea3b1397d4a9
@@ -819,7 +819,7 @@ Mv7Plus preset load changes d827bb9758ab8802
 Mv7Plus preset load matches a472c857293f4658
 Mv7Plus firmware update main 3775d108ade57e50
 Mv7Plus firmware update info c86db98ed785e33b
-Mv7Plus firmware update notice 7e27a93b15af6468
+Mv7Plus firmware update notice c6bfe0c4da30e8db
 picker first f2c8ab73fc6da935
 picker second 1b921ac13f890700
 picker problem 7b55939185e82cb0

@@ -2638,9 +2638,10 @@ fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
     app.device_state.muted = false;
     app.mute_unconfirmed = true;
-    // It may be being updated (the notice says to unplug it for that), and
-    // a notice still open would reopen by itself at the reconnect.
-    app.firmware_notice_visible = false;
+    // It may be being updated (the notice says to unplug it for that): no
+    // update shows now, so the notice closes, or it would reopen by itself
+    // at the reconnect, and focus leaves the Firmware row.
+    app.settle_firmware();
 }
 
 /// The hint for a lost device: "when plugged back in" only when the OS

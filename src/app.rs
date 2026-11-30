@@ -436,6 +436,21 @@ impl App {
         }
     }
 
+    /// Once no update shows (a readback found it installed, or the device was
+    /// lost), the notice closes and focus leaves the Firmware row, which is
+    /// no longer a stop, for the first Info control left.
+    pub fn settle_firmware(&mut self) {
+        if self.firmware_update().is_none() {
+            self.firmware_notice_visible = false;
+        }
+        if self.active_tab == Tab::Info
+            && let Some(&first) = self.info_controls().first()
+            && !self.info_controls().contains(&self.focus)
+        {
+            self.focus = first;
+        }
+    }
+
     /// Whether the firmware notice shows, and takes the keys.
     pub fn firmware_notice_open(&self) -> bool {
         self.firmware_notice_visible && self.firmware_update().is_some()
@@ -601,17 +616,7 @@ impl App {
     /// controls no longer on screen. The Presets tab keeps its focus, so loading
     /// a preset leaves you on its slot.
     pub fn settle_focus(&mut self, mode_before: InputMode) {
-        // A readback that found new firmware takes the update away: the
-        // Firmware row stops being a focus stop and the notice closes.
-        if self.firmware_update().is_none() {
-            self.firmware_notice_visible = false;
-        }
-        if self.active_tab == Tab::Info
-            && let Some(&first) = self.info_controls().first()
-            && !self.info_controls().contains(&self.focus)
-        {
-            self.focus = first;
-        }
+        self.settle_firmware();
         let eq_focus_hidden = match self.focus {
             Focus::Tone => self.eq_bands_shown(),
             Focus::EqBandSelect | Focus::EqGain(_) => !self.eq_bands_shown(),

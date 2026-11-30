@@ -453,6 +453,9 @@ fn draw_status(f: &mut UiFrame, app: &App, area: Rect) {
         // Keys meant for what the reconnect closed are held until Esc
         // (`App::input_cut_short`), so offer nothing else.
         (" [Esc] Continue", " [Esc] Continue", C_ACCENT)
+    } else if app.firmware_notice_open() {
+        // The notice takes every key but these.
+        (" [u/Esc] Close  [q] Quit", " [u/Esc] Close", C_DIM)
     } else if app.shows_no_controls() {
         // No control to adjust; `r` tries for the device again.
         (
@@ -3470,10 +3473,13 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
             Span::styled("  Firmware     : ", Style::default().fg(C_DIM)),
             Span::styled(&*ds.firmware_version, focused_style(focused)),
         ];
-        // Nothing is added until Shure's archive answers, or if it can't.
+        // Nothing is added until Shure's archive answers, if it can't, or
+        // while the device is lost: the version may be from before an
+        // update, as for the badge (`App::firmware_update()`).
         match app
             .latest_firmware
             .as_ref()
+            .filter(|_| app.device_connected)
             .and_then(|latest| latest.status(model, &ds.firmware_version))
         {
             Some(FirmwareStatus::UpToDate) => {
@@ -3963,7 +3969,11 @@ fn draw_firmware_notice(f: &mut UiFrame, installed: &str, newest: &str, area: Re
         )),
         Line::from(""),
     ];
-    let title = Span::styled("  Firmware Update  ", header_badge_style());
+    // Lime, as help's: amber is for the caution itself, the header badge.
+    let title = Span::styled(
+        "  Firmware Update  ",
+        Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
+    );
     draw_popup(f, area, title, "  u or Esc to close  ", lines);
 }
 
