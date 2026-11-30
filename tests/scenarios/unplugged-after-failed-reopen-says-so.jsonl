@@ -1,0 +1,16 @@
+{"scenario": "unplugged-after-failed-reopen-says-so", "models": "all", "modes": ["fake"]}
+{"device": {"fail_io": true, "fail_open": true}}
+{"key": "r"}
+{"expect": {"connected": false, "status": "Retrying automatically."}}
+{"device": {"busy": true}}
+{"key": "r"}
+{"expect": {"connected": false, "status": "Retrying automatically.", "screen_contains": "The device isn't connected", "screen_not_contains": "Another shurectl"}}
+{"device": {"busy": false}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false, "status": "disconnected — it reconnects automatically when plugged back in."}}
+{"device": {"fail_io": false, "fail_open": false}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "status": "Reconnected to"}}

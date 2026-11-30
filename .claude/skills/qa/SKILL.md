@@ -36,13 +36,14 @@ Inputs:
 | `{"resize": [80, 24]}` | Redraw at a new size (max 300x120) |
 | `{"tick": 2100}` | Advance the fake clock (ms, max 60000); runs the presence poll (every 2 s) and the live poll (every 1 s: mute, mode, gain and the monitor levels, one GET each, or one line each on the MV7) when they fall due |
 | `{"device": "unplug"}`, `{"device": "replug"}` | Fake device only |
-| `{"device": {"drop_acks": 1, "extra_acks": 1, "refuse": 1, "fail_io": true}}` | Inject faults: fewer or more acks after the next CONFIRM, answer the next command with an unknown address (`[Failed]` on the MV7), fail all I/O; `"refuse_writes": n` answers only the MV7's next n writing lines `[Failed]`. A `tick` that runs the live poll can use up `refuse`, and its drain discards queued acks, so put a one-shot fault right before the command it is for |
+| `{"device": {"drop_acks": 1, "extra_acks": 1, "refuse": 1, "fail_io": true, "fail_open": true}}` | Inject faults: fewer or more acks after the next CONFIRM, answer the next command with an unknown address (`[Failed]` on the MV7), fail all I/O, fail opening the device again while it stays plugged in (until `false`); `"refuse_writes": n` answers only the MV7's next n writing lines `[Failed]`. A `tick` that runs the live poll can use up `refuse`, and its drain discards queued acks, so put a one-shot fault right before the command it is for |
 | `{"device": {"busy": true}}` | Hold the device's lock as another shurectl would, until `false`: writes wait (milliseconds, not 5 s) and fail as busy, the live poll skips, and a reconnect shows the waiting screen. Only the live poll and a successful `r` read it again once released |
 | `{"device": {"refused_get": "MUTE_BUTTON"}}`, `{"device": {"firmware": "1.3.0.13"}}` | Answer that feature's GETs with an unknown address, or report that firmware version, until cleared with `null` (feature names: the `features` query) |
 | `{"device": {"muted": true}}` | Mute (or with `false` unmute) the fake on the device itself, as its mute button does; the next live poll shows it |
 | `{"device": {"gain_tenths": 120, "monitor_mix": 60, "playback_mix": 30, "mode": "Auto"}}` | Change these on the fake itself, as a script or MOTIV would; the next live poll shows them |
 | `{"meter": -12.5}` | Push a peak (dBFS) into the meter at the fake clock's time; `tick` ages it (bar 0.3 s, peak hold 3 s). Demo mode has no meter |
 | `{"preset_dir": "fixtures/presets-v2.9"}` | Copy preset files into this session's temp preset dir |
+| `{"latest_firmware": "1.3.0"}` | Answer the firmware lookup as Shure's archive would: that version is the newest for every compared model (`null`: the lookup failed). The fake reports `0.0.0-fake`, which compares as unknown, so set `{"device": {"firmware": "1.2.0.6"}}` and press `r` first. Demo mode never has a version, so never a badge |
 | `{"reset": true}` | Start over on the same model |
 
 Queries (answer in `result`): `{"query": "screen"}`, `"screen_styled"` (runs with
@@ -52,7 +53,7 @@ palette names like `C_ERROR`), `"state"` (every `DeviceState` field), `"hitmap"`
 `"features"` (names the fake decodes).
 
 Every reply has `ok`, `app` (`tab`, `focus`, `status`, `status_is_error`,
-`help_visible`, `editing`, `connected`, `quit`, `fits`, …), `screen`, `changed` (rows that
+`help_visible`, `firmware_notice`, `editing`, `connected`, `quit`, `fits`, …), `screen`, `changed` (rows that
 differ from the previous reply), `packets` since the previous line, `failures` and
 `errors`. A packet the fake refuses (malformed, not something `protocol.rs` builds)
 is an error: report it.
@@ -67,7 +68,7 @@ exploring continues.
 | `screen_contains`, `screen_not_contains` (string or list), `screen_row: [n, "text"]` | Screen text. Prefer `screen_contains` over row numbers |
 | `screen_hash` | The `renders_match_golden` hash, for a pinned screen |
 | `style: {"text": "Muted", "fg": "C_ERROR"}` | Color of the text's first cell, by palette name |
-| `tab`, `focus`, `status` (substring), `status_is_error`, `help_visible`, `editing`, `quit`, `confirming_factory_reset` | `App` fields |
+| `tab`, `focus`, `status` (substring), `status_is_error`, `help_visible`, `firmware_notice`, `editing`, `quit`, `confirming_factory_reset` | `App` fields |
 | `confirming_preset_load` | The 0-based slot whose load box is open (`0` for the first preset; the UI and `--preset` count from 1), or `null` when none is |
 | `fits` | `ui::fits()` for the last frame: `false` below 80x24 (`MIN_SIZE`), where only the size notice draws and keys only quit |
 | `connected` | `App::device_connected`, and the header agrees |

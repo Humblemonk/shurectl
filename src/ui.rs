@@ -256,7 +256,12 @@ fn draw_ui(frame: &mut Frame, app: &App) -> HitMap {
     draw_preset_load_box(f, app, chunks[2]);
 
     if app.help_visible {
-        draw_help_overlay(f, app.device_model, size);
+        // Demo mode has no firmware version, so `u` never opens anything there.
+        let firmware_key = crate::firmware::is_compared(app.device_model) && !app.demo_mode;
+        draw_help_overlay(f, app.device_model, firmware_key, size);
+    }
+    if let Some(newest) = app.firmware_update().filter(|_| app.firmware_notice_open()) {
+        draw_firmware_notice(f, &app.device_state.firmware_version, newest, size);
     }
     context.hits
 }
@@ -321,7 +326,7 @@ fn draw_header(f: &mut UiFrame, app: &App, area: Rect) {
         app.device_model.display_name()
     };
 
-    let title = vec![
+    let mut title = vec![
         Span::styled(
             "shurectl",
             Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
@@ -329,15 +334,51 @@ fn draw_header(f: &mut UiFrame, app: &App, area: Rect) {
         Span::raw("  "),
         demo_tag,
         Span::styled(format!("  {device_label}"), Style::default().fg(C_TEXT)),
-        Span::styled(
-            format!("  S/N: {}", app.device_state.display_serial()),
-            Style::default().fg(C_DIM),
-        ),
     ];
+    let serial = Span::styled(
+        format!("  S/N: {}", app.device_state.display_serial()),
+        Style::default().fg(C_DIM),
+    );
+
+    // The firmware update badge, right-aligned with a space either side. The
+    // S/N gives way to it whole (the Info tab shows it too), then the name is
+    // cut, so the badge always shows.
+    let badge = app
+        .firmware_update()
+        .map(|newest| Span::styled(format!(" [↑ UPDATE {newest}] "), header_badge_style()));
+    let badge_width = badge.as_ref().map_or(0, Span::width);
+    let used: usize = title.iter().map(Span::width).sum();
+    if badge.is_none() || used + serial.width() + badge_width <= usize::from(area.width) {
+        title.push(serial);
+    }
 
     // One row, like the status bar, so the tabs get the height an 80x24 terminal has.
     let p = Paragraph::new(Line::from(title)).style(Style::default().bg(C_SURFACE));
     f.render_widget(p, area);
+    if let Some(badge) = badge {
+        let width = badge_width as u16;
+        let badge_area =
+            Rect::new(area.right().saturating_sub(width), area.y, width, 1).intersection(area);
+        f.render_widget(
+            Paragraph::new(badge).style(Style::default().bg(C_SURFACE)),
+            badge_area,
+        );
+        // The brackets and what's between them, not the spaces either side.
+        f.hits.add(
+            Rect::new(
+                badge_area.x + 1,
+                badge_area.y,
+                badge_area.width.saturating_sub(2),
+                1,
+            ),
+            Target::FirmwareBadge,
+        );
+    }
+}
+
+/// Amber, as the Info tab's "Update … available": a caution, not an error.
+fn header_badge_style() -> Style {
+    Style::default().fg(C_WARN).add_modifier(Modifier::BOLD)
 }
 
 fn draw_tabs(f: &mut UiFrame, app: &App, area: Rect) {
@@ -412,8 +453,11 @@ fn draw_status(f: &mut UiFrame, app: &App, area: Rect) {
         // Keys meant for what the reconnect closed are held until Esc
         // (`App::input_cut_short`), so offer nothing else.
         (" [Esc] Continue", " [Esc] Continue", C_ACCENT)
-    } else if app.is_waiting_for_device() {
-        // No control to adjust; `r` tries for the device for a second.
+    } else if app.firmware_notice_open() {
+        // The notice takes every key but these.
+        (" [u/Esc] Close  [q] Quit", " [u/Esc] Close", C_DIM)
+    } else if app.shows_no_controls() {
+        // No control to adjust; `r` tries for the device again.
         (
             " [r] Retry  [?] Help  [q] Quit",
             " [?] Help  [q] Quit",
@@ -2512,16 +2556,27 @@ fn draw_never_read(f: &mut UiFrame, app: &App, area: Rect) {
             Style::default().fg(C_WARN).add_modifier(Modifier::BOLD),
         ))
     };
-    if app.is_waiting_for_device() {
+    // Nothing could be sent (`App::shows_no_controls()`): no Mute either.
+    if app.shows_no_controls() {
         let notice = Layout::vertical([Constraint::Min(0)])
             .horizontal_margin(1)
             .split(area)[0];
-        let lines = vec![
-            Line::from(""),
-            heading("Another shurectl is using the device"),
-            Line::from(""),
-            dim("Your settings show here as soon as it is done."),
-        ];
+        let lines = if app.is_waiting_for_device() {
+            vec![
+                Line::from(""),
+                heading("Another shurectl is using the device"),
+                Line::from(""),
+                dim("Your settings show here as soon as it is done."),
+            ]
+        } else {
+            vec![
+                Line::from(""),
+                heading("The device isn't connected"),
+                Line::from(""),
+                dim("Nothing can be sent to it, Mute included."),
+                dim("Your settings show here once shurectl reconnects."),
+            ]
+        };
         render_notice(f, notice, lines);
         return;
     }
@@ -3405,26 +3460,50 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
     ]));
 
     if ds.firmware_version != "Unknown" {
+        // A focus stop only while there's an update to read about.
+        let update = app.firmware_update().is_some();
+        let focused = update && app.focus == Focus::Firmware;
+        if update {
+            f.control(
+                text_row(border.inner(area), lines.len() as u16),
+                Focus::Firmware,
+            );
+        }
         let mut row = vec![
             Span::styled("  Firmware     : ", Style::default().fg(C_DIM)),
-            Span::styled(&*ds.firmware_version, Style::default().fg(C_TEXT)),
+            Span::styled(&*ds.firmware_version, focused_style(focused)),
         ];
-        // Nothing is added until Shure's archive answers, or if it can't.
+        // Nothing is added until Shure's archive answers, if it can't, or
+        // while the device is lost: the version may be from before an
+        // update, as for the badge (`App::firmware_update()`).
         match app
             .latest_firmware
             .as_ref()
+            .filter(|_| app.device_connected)
             .and_then(|latest| latest.status(model, &ds.firmware_version))
         {
             Some(FirmwareStatus::UpToDate) => {
                 row.push(Span::styled("  Up to date", Style::default().fg(C_SUCCESS)));
             }
+            // Focused, the hint takes the room of "in the MOTIV mobile app",
+            // which the notice it opens says, so it shows at 80 columns: focus
+            // mustn't rely on the lime value alone.
             Some(FirmwareStatus::UpdateAvailable(newest)) => row.push(Span::styled(
-                format!("  Update {newest} available in the MOTIV app"),
+                if focused {
+                    format!("  Update {newest} available")
+                } else {
+                    format!("  Update {newest} available in the MOTIV mobile app")
+                },
                 Style::default().fg(C_WARN),
             )),
             None => {}
         }
-        lines.push(Line::from(row));
+        lines.push(with_hint(
+            row,
+            focused,
+            "  [Enter] details",
+            border.inner(area).width,
+        ));
     }
 
     lines.push(Line::from(vec![
@@ -3799,7 +3878,8 @@ fn help_row(key: &str, description: &'static str) -> Line<'static> {
     ])
 }
 
-fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, area: Rect) {
+/// `firmware_key` adds the `u` row, where `u` can open the firmware notice.
+fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, area: Rect) {
     let heading = |text| {
         Line::from(Span::styled(
             text,
@@ -3827,6 +3907,9 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, area: Rect) {
         Line::from(""),
         heading("  General"),
         help_row("r", "Refresh state from device"),
+    ]);
+    lines.extend(firmware_key.then(|| help_row("u", "Firmware update details, if any")));
+    lines.extend([
         help_row("?", "Toggle this help"),
         help_row("q / Ctrl+C", "Quit"),
         Line::from(""),
@@ -3835,7 +3918,8 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, area: Rect) {
         help_row("Enter (on actions)", "Load preset (shows changes first)"),
         help_row("s", "Save current settings to slot"),
         help_row("d / Delete", "Delete preset"),
-        Line::from(""),
+        // No spacer above on any model: with the `u` row the overlay fills
+        // 80x24, and without it the footer stays where it is elsewhere.
         Line::from(Span::styled(
             "  Click: focus; click again: toggle or pick",
             Style::default().fg(C_DIM),
@@ -3846,7 +3930,62 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, area: Rect) {
         )),
     ]);
 
-    // Sized to its lines, so it fits the 80x24 `MIN_SIZE`.
+    let title = Span::styled(
+        "  Help  ",
+        Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
+    );
+    draw_popup(f, area, title, "  ? or Esc to close  ", lines);
+}
+
+/// What the header's update badge, `u`, or Enter on the Info tab's Firmware
+/// row opens: the versions, and where to update, since shurectl never writes
+/// firmware. That the MOTIV mobile app updates each compared model is
+/// unconfirmed; the wording is the maintainer's (2026-11-29), as the readme's.
+fn draw_firmware_notice(f: &mut UiFrame, installed: &str, newest: &str, area: Rect) {
+    let text = Style::default().fg(C_TEXT);
+    let version_row = |label: &'static str, version: &str| {
+        Line::from(vec![
+            Span::styled(label, Style::default().fg(C_DIM)),
+            Span::styled(version.to_string(), text),
+        ])
+    };
+    let lines = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            format!("  Update {newest} is available for this device."),
+            text,
+        )),
+        Line::from(""),
+        version_row("  Installed  : ", installed),
+        version_row("  Latest     : ", newest),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  shurectl can't install firmware. Connect the device",
+            text,
+        )),
+        Line::from(Span::styled(
+            "  to your phone and update it in the MOTIV mobile app.",
+            text,
+        )),
+        Line::from(""),
+    ];
+    // Lime, as help's: amber is for the caution itself, the header badge.
+    let title = Span::styled(
+        "  Firmware Update  ",
+        Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
+    );
+    draw_popup(f, area, title, "  u or Esc to close  ", lines);
+}
+
+/// A double-bordered box centred on `area`, sized to its `lines` so it fits
+/// the 80x24 `MIN_SIZE`, with how to close it in the bottom border.
+fn draw_popup(
+    f: &mut UiFrame,
+    area: Rect,
+    title: Span<'static>,
+    close: &'static str,
+    lines: Vec<Line<'static>>,
+) {
     let popup_width = 58u16.min(area.width.saturating_sub(4));
     let popup_height = (lines.len() as u16 + 2).min(area.height.saturating_sub(1));
     let x = (area.width.saturating_sub(popup_width)) / 2;
@@ -3854,22 +3993,16 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, area: Rect) {
     let popup_area = Rect::new(x, y, popup_width, popup_height);
     f.render_widget(Clear, popup_area);
 
-    let help = Paragraph::new(lines).block(
+    let popup = Paragraph::new(lines).block(
         Block::default()
-            .title(Span::styled(
-                "  Help  ",
-                Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
-            ))
-            .title_bottom(Span::styled(
-                "  ? or Esc to close  ",
-                Style::default().fg(C_DIM),
-            ))
+            .title(title)
+            .title_bottom(Span::styled(close, Style::default().fg(C_DIM)))
             .borders(Borders::ALL)
             .border_type(BorderType::Double)
             .border_style(Style::default().fg(C_DIM))
             .style(Style::default().bg(C_SURFACE)),
     );
-    f.render_widget(help, popup_area);
+    f.render_widget(popup, popup_area);
 }
 
 /// An EQ band's gain, from tenths of a dB: "+2.0 dB".
@@ -4429,7 +4562,10 @@ mod tests {
         };
         for model in MODELS {
             for (installed, status) in [
-                ("1.11.0.123", "Update 1.12.0 available in the MOTIV app"),
+                (
+                    "1.11.0.123",
+                    "Update 1.12.0 available in the MOTIV mobile app",
+                ),
                 ("1.12.0.123", "Up to date"),
             ] {
                 let app = App {
@@ -4449,7 +4585,43 @@ mod tests {
                     crate::firmware::is_compared(model),
                     "{model:?} Info tab, {row:?}:\n{text}"
                 );
+                let badge = text
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("[↑ UPDATE 1.12.0]");
+                assert_eq!(
+                    badge,
+                    crate::firmware::is_compared(model) && installed.starts_with("1.11"),
+                    "{model:?} header with {installed}:\n{text}"
+                );
             }
+        }
+    }
+
+    /// At 80 columns the badge shows whatever the device is called: the S/N
+    /// gives way to it whole, then the name is cut. A click on it, not on the
+    /// space beside it, is the badge's.
+    #[test]
+    fn header_badge_shows_beside_any_name() {
+        let long_name = "N".repeat(crate::protocol::DEVICE_NAME_MAX_LEN);
+        for (name, serial_shown) in [("Podcast", true), (long_name.as_str(), false)] {
+            let mut app = App {
+                device_model: DeviceModel::Mvx2uGen2,
+                latest_firmware: Some(crate::firmware::newest_for_every_model("1.3.0")),
+                ..App::default()
+            };
+            app.device_state.firmware_version = "1.2.0.6".into();
+            app.device_state.device_name = name.into();
+            let (text, hits) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+            let header = text.lines().next().unwrap_or_default();
+            assert!(header.contains("[↑ UPDATE 1.3.0]"), "{header:?}");
+            assert_eq!(header.contains("S/N:"), serial_shown, "{header:?}");
+            // Every character before the badge is one cell wide.
+            let byte = header.rfind('[').unwrap_or_default();
+            let column = header[..byte].chars().count() as u16;
+            assert_eq!(hits.target_at(column, 0), Some(Target::FirmwareBadge));
+            assert_eq!(hits.target_at(column - 1, 0), None, "the space before it");
         }
     }
 
@@ -4618,6 +4790,15 @@ mod tests {
                 ..App::default()
             };
             visit(&format!("{model:?} waiting for device"), &waiting);
+            let unreachable = App {
+                device_model: model,
+                settings_never_read: true,
+                device_connected: false,
+                state_unread: true,
+                focus: Focus::Mute,
+                ..App::default()
+            };
+            visit(&format!("{model:?} never read disconnected"), &unreachable);
             for (name, check) in gain_check_states() {
                 let mut app = App {
                     device_model: model,
@@ -4643,7 +4824,33 @@ mod tests {
             for (name, app) in preset_load_states(model) {
                 visit(&format!("{model:?} preset load {name}"), &app);
             }
+            for (name, app) in firmware_update_states(model) {
+                visit(&format!("{model:?} firmware update {name}"), &app);
+            }
         }
+    }
+
+    /// The device on 1.2.0.6 with 1.3.0 out: the header badge over Main, the
+    /// Info tab with its Firmware row focused, and the notice open. Models the
+    /// archive isn't compared for show none of it.
+    fn firmware_update_states(model: DeviceModel) -> Vec<(&'static str, App)> {
+        let state = |active_tab, focus, firmware_notice_visible| {
+            let mut app = App {
+                device_model: model,
+                active_tab,
+                focus,
+                firmware_notice_visible,
+                latest_firmware: Some(crate::firmware::newest_for_every_model("1.3.0")),
+                ..App::default()
+            };
+            app.device_state.firmware_version = "1.2.0.6".into();
+            app
+        };
+        vec![
+            ("main", state(Tab::Main, Focus::Mode, false)),
+            ("info", state(Tab::Info, Focus::Firmware, false)),
+            ("notice", state(Tab::Main, Focus::Mode, true)),
+        ]
     }
 
     /// The preset load box open on slot 1: with a preset that changes every
@@ -5137,7 +5344,7 @@ mod tests {
     /// hints beside the focused control (the status bar and help list those
     /// keys), and the Info tab's static Capabilities list below its controls.
     fn visible_content(app: &App, width: u16, height: u16) -> BTreeSet<String> {
-        const FOCUS_HINTS: [&str; 8] = [
+        const FOCUS_HINTS: [&str; 9] = [
             "[Enter] cycle",
             "[Enter] toggle",
             "[Enter] gain check",
@@ -5146,6 +5353,7 @@ mod tests {
             "◄ ► to adjust",
             "◄ ► to change band",
             "[Enter] rename",
+            "[Enter] details",
         ];
         let (text, hits) = render_text(draw_ui, app, width, height);
         let mut content: BTreeSet<String> = (0..height.saturating_sub(1))
@@ -5195,6 +5403,21 @@ mod tests {
                 }
                 return;
             }
+            if app.firmware_notice_open() {
+                // The notice covers the tab: all of its text shows.
+                for row in [
+                    "Firmware Update",
+                    "Update 1.3.0 is available for this device.",
+                    "Installed  : 1.2.0.6",
+                    "Latest     : 1.3.0",
+                    "shurectl can't install firmware. Connect the device",
+                    "to your phone and update it in the MOTIV mobile app.",
+                    "u or Esc to close",
+                ] {
+                    assert!(text.contains(row), "{label}: {row:?} missing\n{text}");
+                }
+                return;
+            }
             if app.confirming_preset_load.is_some() {
                 // The box covers the tab: its title, buttons and keys show.
                 for row in ["Load \"Podcast\"?", "[ Load ]", "[ Cancel ]", "Enter load"] {
@@ -5220,7 +5443,15 @@ mod tests {
             for (start, endings) in [
                 (
                     "[Enter]",
-                    &["cycle", "toggle", "rename", "Load", "gain check", "cancel"][..],
+                    &[
+                        "cycle",
+                        "toggle",
+                        "rename",
+                        "Load",
+                        "gain check",
+                        "cancel",
+                        "details",
+                    ][..],
                 ),
                 (
                     "◄ ►",

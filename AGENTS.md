@@ -72,16 +72,15 @@ tests/
   Declare a new submodule with `#[path]` like the others, or `shurectl-probe` won't build.
 - `shurectl-probe`, `--qa` and `fake_hid.rs` must never ship to end users via `cargo install`
   or Homebrew. Keep the `probe`/`qa` features and `cfg(any(test, feature = "qa"))` gates intact.
-- Never write firmware-update packets. Those byte sequences are intentionally omitted (see
-  the readme Credits and legal section).
+- Never write firmware-update packets: their bytes are left out on purpose (readme, Credits).
 
 **Demo mode:** `--demo` runs with `device: None`, and `send_if_connected()` silently succeeds.
 State changes still apply; only HID writes are skipped. Demo mode must stay fully navigable.
 
 **Connection state:** `poll_presence()` checks the OS device list every 2 s, with no HID
-traffic. A device that is back is reconnected one poll later through `DeviceAction::Reconnect`
-(`r` does it on demand), so `apply_action()` stays the only writer. Only a
-`device::Disconnected` error marks it disconnected; one that refuses a command stays connected.
+traffic. A device back is reconnected a poll later via `DeviceAction::Reconnect` (`r` does it
+now), so `apply_action()` stays the only writer. Only a `device::Disconnected` error marks it
+disconnected (then only Mute is sent: `refused_while_disconnected()`); a refusal doesn't.
 
 **Live poll:** `poll_live()` reads mute, mode, gain and the monitor levels every second
 while connected (`read_live()`), skipping a turn while another shurectl holds the device, so
@@ -89,11 +88,12 @@ a change made elsewhere shows without `r`. It only reads: an unusable answer is 
 `Disconnected` marks the device disconnected. A mode change it sees re-reads everything; a
 mode switch from the TUI or `--mode` re-reads what the model needs (`resync_after_mode()`). A
 TUI write pushes the next poll back a second, so a gain or level step runs it first, in the
-write's turn, and writes only if nothing changed (`send_from_tui()`); a relative CLI step
-holds one turn from its readback to its write. Per-model detail: `.claude/rules/protocol.md`.
+write's turn, and writes only if nothing but mute changed (`send_from_tui()`); a relative
+CLI step holds one turn from its readback to its write. Per-model detail:
+`.claude/rules/protocol.md`.
 
 **Mute** is a fixed write (`ActionKind`), allowed before a readback in the TUI and CLI, as
-refusing it would leave the mic live (not on the waiting screen: nothing can be sent there). A
+refusing it would leave the mic live (not where nothing can be sent: `App::shows_no_controls()`). A
 mute nothing could read back shows OFF, never Muted over a live mic (`recover_from_failure()`).
 
 **Focus model:** `Tab` is the panel, `Focus` the control in it. `adjust_focused()` (←/→) and
@@ -223,9 +223,10 @@ rather than promoting a lower one.
   only in `from_device_state()`'s `match` for models that have it. Check `#[serde(default)]`
   and `apply_to_device_state()`.
 - **Failed writes**: `recover_from_failure()` puts back the key's `before` snapshot only for
-  a write that clearly didn't land: `Disconnected`, the MV7's `Rejected`, or `Busy` (then
-  unread until `r`, a busy mute OFF). Anything else, `WriteLanded` included, re-reads or marks
-  unread. `step()` writes a pending wheel step first, so a snapshot holds only its own change.
+  a write that clearly didn't land: `Disconnected` (Mute then OFF, as on every loss:
+  `forget_on_loss()`), the MV7's `Rejected`, or `Busy` (then unread until `r`, a busy mute
+  OFF). Anything else, `WriteLanded` included, re-reads or marks unread. `step()` writes a
+  pending wheel step first, so a snapshot holds only its own change.
 - **Model checks**: a wildcard `_` over `DeviceModel` sent the MV6 Gen 2 the wrong EQ
   encoding (a800e26, 2.9.0). See Rust Rules.
 - **Click targets**: `mouse.rs` regions come from drawn rows. Short terminals squash blocks;
@@ -261,15 +262,13 @@ rather than promoting a lower one.
 - A read confirmed only on a device's current firmware being required: shurectl supports only
   the latest firmware Shure ships (maintainer decision 2026-10-27), so "may fail on older
   firmware" isn't a finding. The MV7+ Mute Button's pre-1.4.0 handling (2.14.0) predates this
-- `_` arms beside a model name in `focus_next()` and `focus_prev()`, and their final
-  `_ => self.focus`: a model they miss gets a wrong focus order, which `--demo` shows at
-  once. A new model sets them by hand (new-device steps in `CONTRIBUTING.md`)
+- `_` arms beside a model name in `focus_next()` and `focus_prev()`: a missed model gets a
+  wrong focus order, which `--demo` shows at once. A new model sets them by hand (`CONTRIBUTING.md`)
 
 ## Workflow
 
 - For non-trivial features, explore the relevant code and confirm a plan before implementing.
-- If a byte offset or command value is uncertain, say so and propose a usbmon capture rather
-  than guessing.
+- If a byte offset or command value is uncertain, say so and propose a usbmon capture, not a guess.
 - A comment, doc, changelog line or commit message that says how a device behaves names its
   evidence: a usbmon capture, a probe run or a test on hardware, with the model and date
   ("probed 2026-10-12 on the MV6 Gen 2"). Without evidence it says "unconfirmed". An

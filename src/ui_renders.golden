@@ -90,10 +90,11 @@ Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 62af
 Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetName(3) fc202eac6ed103ed
 Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) 0be9f1bd05c321bc
 Mvx2u Auto adv=false muted=true locked=true Info band=0 DeviceName 22f04d9ceebf7b65
-Mvx2u help 77a844245e9d57ef
+Mvx2u help d3434bbb8855829a
 Mvx2u never read muted=false 91bce9a5006cb7c1
 Mvx2u never read muted=true b094616cd86dbf7f
 Mvx2u waiting for device de808eb7d1175bde
+Mvx2u never read disconnected 936aa7ad8025cd78
 Mvx2u gain check listening 530e1fc90c601620
 Mvx2u gain check raise e5ef211f90fbfe90
 Mvx2u gain check raise on the default input 51727f1300689a9f
@@ -105,6 +106,9 @@ Mvx2u gain check at 0 dB 72919b3dbdd11fd1
 Mvx2u gain check no signal b4b6bc0bab3431f2
 Mvx2u preset load changes 5f4d5df199715ea3
 Mvx2u preset load matches 8a2d306e328561ce
+Mvx2u firmware update main 334e0b6ff7bac763
+Mvx2u firmware update info 38328d91fd5719fd
+Mvx2u firmware update notice 334e0b6ff7bac763
 Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Gain 39acbe594c6ced2e
 Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainLock 9bdc1c3a18ac9fd6
 Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainCheck 7688747cd64d71cd
@@ -197,10 +201,11 @@ Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) d5d
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
 Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName ed7d44c23fd83906
 Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 42aaa52571774b36
-Mvx2uGen2 help e06ffad2e180ac30
+Mvx2uGen2 help e8a882d837607176
 Mvx2uGen2 never read muted=false 4c87cbaeb5345c1d
 Mvx2uGen2 never read muted=true 32fc4ec699a994fb
 Mvx2uGen2 waiting for device 7f4ca9bfb7404f82
+Mvx2uGen2 never read disconnected 903dbdbc76e844ac
 Mvx2uGen2 gain check listening 51fa191306d6adaf
 Mvx2uGen2 gain check raise 978e48c1f8ee3602
 Mvx2uGen2 gain check raise on the default input f053c85021da777f
@@ -212,6 +217,9 @@ Mvx2uGen2 gain check at 0 dB 17ded56d10e49604
 Mvx2uGen2 gain check no signal 7ab2f8c1df916f93
 Mvx2uGen2 preset load changes 223b1b6af3ef36d3
 Mvx2uGen2 preset load matches 1a0b8a294848ffe4
+Mvx2uGen2 firmware update main 9f86eda24b5cece7
+Mvx2uGen2 firmware update info 24887f04a911f90c
+Mvx2uGen2 firmware update notice 53699ead058b0ee2
 Mv6 Manual adv=false muted=false locked=false Main band=0 Gain 12240c7aa8aa74d2
 Mv6 Manual adv=false muted=false locked=false Main band=0 GainLock 8dc72ad468668312
 Mv6 Manual adv=false muted=false locked=false Main band=0 GainCheck 7d1f31290c23862d
@@ -290,10 +298,11 @@ Mv6 Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 23543a
 Mv6 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) cc5a2183bd26147c
 Mv6 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) 83dd376acabef653
 Mv6 Auto adv=false muted=true locked=true Info band=0 DeviceName cb1f3a400e3d2d47
-Mv6 help 0b66d20d6d278e2e
+Mv6 help dbfd6a21650d0b08
 Mv6 never read muted=false 39572d605f2704e4
 Mv6 never read muted=true eaf56ada80cb8752
 Mv6 waiting for device 52e7fcacb4f16265
+Mv6 never read disconnected b2de51df7eeeb4f9
 Mv6 gain check listening 2e1e420636e57064
 Mv6 gain check raise 287501734a1df0d3
 Mv6 gain check raise on the default input f5af65d8b96307a8
@@ -305,6 +314,9 @@ Mv6 gain check at 0 dB c57a3f8e7a17a49d
 Mv6 gain check no signal a2349e2c8fd18ae0
 Mv6 preset load changes 2166663f742a443e
 Mv6 preset load matches 6a18e5db7b84209d
+Mv6 firmware update main ddbb233838ec65a5
+Mv6 firmware update info 0802c1d79c0e7111
+Mv6 firmware update notice 41dbfeeedb800df2
 Mv6Gen2 Manual adv=false muted=false locked=false Main band=0 Gain 5049256cd69e8451
 Mv6Gen2 Manual adv=false muted=false locked=false Main band=0 GainLock 0a0ed72f2fd321d5
 Mv6Gen2 Manual adv=false muted=false locked=false Main band=0 GainCheck 24b6c83f6a5730d8
@@ -509,10 +521,11 @@ Mv6Gen2 Auto adv=true muted=true locked=true Presets band=0 PresetName(3) 9fbe1c
 Mv6Gen2 Auto adv=true muted=true locked=true Presets band=0 PresetActions(3) d8e1b5e9992089f7
 Mv6Gen2 Auto adv=true muted=true locked=true Info band=0 DeviceName 376026f9a585ad5f
 Mv6Gen2 Auto adv=true muted=true locked=true Info band=0 FactoryReset dc9c830501fe48e7
-Mv6Gen2 help c9eb819c2735598e
+Mv6Gen2 help 42c879577e4a8a28
 Mv6Gen2 never read muted=false 5e7f994571390570
 Mv6Gen2 never read muted=true 1f3fdcfd7d297efe
 Mv6Gen2 waiting for device f751269c75d90ba9
+Mv6Gen2 never read disconnected 7d19561c104d0bf5
 Mv6Gen2 gain check listening dd01d1a905e10ccc
 Mv6Gen2 gain check raise bdc0e0496d540f21
 Mv6Gen2 gain check raise on the default input b4301c3cb7e8d6b8
@@ -524,6 +537,9 @@ Mv6Gen2 gain check at 0 dB 9865aa829deee2ab
 Mv6Gen2 gain check no signal b4c87fd997553888
 Mv6Gen2 preset load changes 196c2e7fe4f00b8a
 Mv6Gen2 preset load matches 5feff800cc31b455
+Mv6Gen2 firmware update main 94cdba4492385c9f
+Mv6Gen2 firmware update info 7fa7f8011e85f769
+Mv6Gen2 firmware update notice d911091c2a89a1d3
 Mv7 Manual adv=false muted=false locked=false Main band=0 Gain 68d6af982c685069
 Mv7 Manual adv=false muted=false locked=false Main band=0 GainCheck 859cd33474057b00
 Mv7 Manual adv=false muted=false locked=false Main band=0 MonitorMix 608dea3b1397d4a9
@@ -602,10 +618,11 @@ Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 74d9fd
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) a061c84edc6ffd40
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) af5bd7ac08580bdf
 Mv7 Auto adv=false muted=true locked=true Info band=0 FactoryReset ebc4ddbb24ca5e73
-Mv7 help 9a072cf3e9243cf8
+Mv7 help 7f3d6e66a5376aba
 Mv7 never read muted=false d98014bcca8a8a2a
 Mv7 never read muted=true 801c478600c79334
 Mv7 waiting for device 79516ff066f2dcb3
+Mv7 never read disconnected 9be01960b89ba353
 Mv7 gain check listening d024084980d804a1
 Mv7 gain check raise 95801dd3e0370481
 Mv7 gain check raise on the default input ede49f1b793a92b0
@@ -617,6 +634,9 @@ Mv7 gain check at 0 dB ea0f16e4e1b3ccca
 Mv7 gain check no signal 8fa9cd90cf4bca9b
 Mv7 preset load changes 317116e93a7d0a79
 Mv7 preset load matches 19e5cf364eb2e5f9
+Mv7 firmware update main 74c65244a5713a48
+Mv7 firmware update info 4025a15db161fb45
+Mv7 firmware update notice 74c65244a5713a48
 Mv7Plus Manual adv=false muted=false locked=false Main band=0 Gain 5d4b566358d350ee
 Mv7Plus Manual adv=false muted=false locked=false Main band=0 GainCheck dfd47bae50280d61
 Mv7Plus Manual adv=false muted=false locked=false Main band=0 MonitorMix f8376a4d5575385d
@@ -781,10 +801,11 @@ Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveMiddl
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveInteriorR f5bdb8135a45fe07
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveInteriorG a46f231867671e02
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveInteriorB 050517254731f2cb
-Mv7Plus help 0c8beaf64231c0df
+Mv7Plus help 7a771c06224d8173
 Mv7Plus never read muted=false 0ba8877589884fcb
 Mv7Plus never read muted=true 175b12f61cdb79f5
 Mv7Plus waiting for device 99154eae4e72de78
+Mv7Plus never read disconnected ba039e1ebc3577b8
 Mv7Plus gain check listening c406f94216631d9c
 Mv7Plus gain check raise 0f077670bc8f2a12
 Mv7Plus gain check raise on the default input 6633d2fd1febcfa5
@@ -796,6 +817,9 @@ Mv7Plus gain check at 0 dB 31832dbac4d7f6ed
 Mv7Plus gain check no signal 8888a7bb0cfbe264
 Mv7Plus preset load changes d827bb9758ab8802
 Mv7Plus preset load matches a472c857293f4658
+Mv7Plus firmware update main 3775d108ade57e50
+Mv7Plus firmware update info c86db98ed785e33b
+Mv7Plus firmware update notice c6bfe0c4da30e8db
 picker first f2c8ab73fc6da935
 picker second 1b921ac13f890700
 picker problem 7b55939185e82cb0

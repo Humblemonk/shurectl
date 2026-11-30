@@ -1,0 +1,9 @@
+{"scenario": "disconnected-refuses-factory-reset", "models": ["mvx2u-gen2", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"click_on": "Info"}
+{"key": "Up"}
+{"expect": {"tab": "Info", "focus": "FactoryReset"}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false}}
+{"key": "Enter"}
+{"expect": {"confirming_factory_reset": false, "status": "Nothing sent: ", "no_packets": true}}

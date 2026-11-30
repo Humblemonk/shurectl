@@ -1,0 +1,26 @@
+{"scenario": "disconnected-refuses-writes-but-mute", "models": "all", "modes": ["fake"]}
+{"key": "Down", "repeat": 2}
+{"expect": {"focus": "Gain", "state": {"gain_tenths": 240}}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false}}
+{"key": "Right"}
+{"expect": {"focus": "Gain", "status": "Nothing sent: ", "status_is_error": true, "state": {"gain_tenths": 240}, "no_packets": true}}
+{"key": "Up"}
+{"expect": {"focus": "Mute"}}
+{"key": "Enter"}
+{"expect": {"connected": false, "status": "Device error: "}}
+{"click_on": "Presets"}
+{"key": "s"}
+{"expect": {"status": "Saved to ", "status_is_error": false, "no_packets": true}}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": null, "status": "Nothing sent: ", "no_packets": true}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "status": "Reconnected to"}}
+{"click_on": "Main"}
+{"expect": {"focus": "Gain"}}
+{"key": "Right"}
+{"expect": {"focus": "Gain", "status": "Gain → ", "status_is_error": false}}

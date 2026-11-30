@@ -6,6 +6,50 @@ have, run `shurectl -V` or open the Info tab.
 
 Releases that need you to do something after upgrading have an **Upgrading** note.
 
+## 2.20.0 — 2026-11-29
+
+The header now says when a firmware update is out, a device shurectl loses touch with no
+longer shows Muted when the mic may be live, a failed `r` no longer throws away the settings
+on screen, and a gain step right after a mute button press is no longer dropped.
+
+### Added
+
+- When newer firmware is out for your device, the header shows `[↑ UPDATE x.y.z]`. Click
+  it, press `u`, or press Enter on the Info tab's Firmware row to see the installed and
+  latest versions and how to update with the MOTIV mobile app; `u`, Esc or a click closes
+  it. MVX2U Gen 2, MV6, MV6 Gen 2 and MV7+.
+
+### Fixed
+
+- If `r` couldn't read the device while it stayed connected, the TUI switched to the
+  "Settings not read" screen and moved you to Mute, so your next Enter toggled Mute instead
+  of the control you were on. Your settings, tab and focus now stay; Mute shows as OFF until
+  the device answers, and changes other than mute wait for an `r` that works. All models.
+- Pressing the device's mute button and then stepping Gain, Monitor Mix (Mic Level) or
+  Playback Level within a second ignored the step. It now goes through. All models.
+- When shurectl couldn't read the mute and showed Mute as OFF, the next read of a muted
+  device said "Mute → ON (changed on the device)", as if something else had muted it. It
+  now says "Mute read: ON". All models.
+- If `r` couldn't read a device that had been unplugged and plugged back in, the screen
+  kept the settings and Mute from before. So did a device plugged back in that couldn't be
+  opened, which could show Muted while the mic was live. Both now show "Settings not read"
+  with Mute OFF until the device reconnects. If it can't be opened, the screen says it
+  isn't connected and offers no Mute, which couldn't reach it, and the status says why
+  ("Can't open …") and keeps saying so while shurectl retries, instead of "Couldn't read
+  the settings". All models.
+- If a muted device was unplugged and plugged back in faster than shurectl noticed, the
+  screen could keep showing Muted until it reconnected, though the replug may have unmuted
+  it (seen on the MVX2U Gen 2; unconfirmed on other models). A device shurectl loses touch
+  with now shows Mute OFF until it reconnects, and the status says "when plugged back in"
+  only when it's really unplugged. All models.
+- While the device showed as disconnected, a gain or level step was sent from the value
+  last read, with no read first, and other changes were tried and failed. Now nothing but
+  Mute is sent until it reconnects, and the status says so ("Nothing sent: … is
+  disconnected"); the settings stay on screen and `s` still saves them. Mute is still
+  tried, so a device that is really still connected can always be muted. All models.
+- After plugging the device back in while you were typing a name, the status said to press
+  `r` while `r` was being ignored. It now says to press Esc first. All models.
+
 ## 2.19.0 — 2026-11-21
 
 A Stream Deck mute button now mutes even when the rest of its command fails, shurectl copes

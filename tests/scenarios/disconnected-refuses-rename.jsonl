@@ -1,0 +1,26 @@
+{"scenario": "disconnected-refuses-rename", "models": ["mvx2u", "mvx2u-gen2", "mv6", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"click_on": "Info"}
+{"expect": {"tab": "Info", "focus": "DeviceName"}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false}}
+{"key": "Enter"}
+{"expect": {"editing": false, "status": "Nothing sent: ", "no_packets": true}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true}}
+{"key": "Enter"}
+{"expect": {"editing": true}}
+{"type": "X"}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false}}
+{"key": "Enter"}
+{"expect": {"editing": true, "screen_contains": "X_", "status": "Nothing sent: ", "no_packets": true}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "editing": true}}
+{"key": "Enter"}
+{"expect": {"editing": false, "status_is_error": false}}

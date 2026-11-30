@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crossterm::event::KeyCode;
 
-use crate::firmware::LatestFirmware;
+use crate::firmware::{FirmwareStatus, LatestFirmware};
 use crate::gain_check::{GainCheck, Listening};
 use crate::meter::{MeterInput, PeakWindow};
 use crate::presets::{PRESET_COUNT, PresetSlot};
@@ -153,6 +153,9 @@ pub enum Focus {
     PresetActions(usize),
     // Info tab
     DeviceName,
+    /// The Firmware row, a focus stop only while an update is available
+    /// (`App::firmware_update()`): Enter opens the firmware notice.
+    Firmware,
     FactoryReset,
 }
 
@@ -177,8 +180,8 @@ pub struct App {
     /// The settings were never read on this connection: the first readback
     /// failed, so `device_state` holds defaults that were never the mic's.
     /// Until a readback works the content area shows a notice instead
-    /// (`ui.rs::draw_never_read()`), with Mute unless `waiting_for_device`,
-    /// and the other tabs are locked.
+    /// (`ui.rs::draw_never_read()`), with Mute only where it can be sent
+    /// (not when `shows_no_controls()`), and the other tabs are locked.
     pub settings_never_read: bool,
     /// The first readback found another shurectl holding the device: no
     /// control shows (not even Mute, which couldn't be sent either), and the
@@ -188,6 +191,10 @@ pub struct App {
     /// the MV6's unconfirmed Playback Level (#99): their fields hold defaults.
     pub unread_gets: Vec<Vec<u8>>,
     pub help_visible: bool,
+    /// The firmware notice is open: the header's update badge was clicked, or
+    /// `u` or Enter on the Info tab's Firmware row was pressed. Drawn and
+    /// handled only while `firmware_update()` still finds an update.
+    pub firmware_notice_visible: bool,
     /// Which device model is connected. Drives which controls are shown.
     pub device_model: DeviceModel,
     /// Loaded preset slots. `None` means the slot file does not exist yet.
@@ -212,6 +219,12 @@ pub struct App {
     /// Esc ends it, saying nothing was sent; other typing is ignored, saying
     /// so. Any other key, a click or a readback that works also ends it.
     pub input_cut_short: bool,
+    /// Mute shows OFF because nothing could read it, not because the device
+    /// said so (`main.rs::mark_never_read()`, `keep_read_settings_unread()`,
+    /// a mute write whose readback failed). The live poll's first answer is
+    /// then a readback, not a change made on the device. Cleared by any mute
+    /// read or a mute write that lands.
+    pub mute_unconfirmed: bool,
     /// Set to `true` after the user first presses Enter on the factory reset button.
     /// A second Enter fires the action; any other key cancels.
     pub confirming_factory_reset: bool,
@@ -246,6 +259,10 @@ pub struct App {
     /// the meter isn't on the device's own input, so the event loop starts the
     /// meter on the device's input again.
     pub meter_restart_pending: bool,
+    /// The last reopen of the device failed and the status says so ("Can't
+    /// open …"). The presence poll then treats it as seen plugged in, so an
+    /// unplug right after an `r` that lost it still says it was unplugged.
+    pub reopen_failing: bool,
 }
 
 impl Default for App {
@@ -265,10 +282,12 @@ impl Default for App {
             waiting_for_device: false,
             unread_gets: Vec::new(),
             help_visible: false,
+            firmware_notice_visible: false,
             device_model: DeviceModel::Mvx2u,
             presets: [None, None, None, None],
             preset_unreadable: [false; PRESET_COUNT],
             input_cut_short: false,
+            mute_unconfirmed: false,
             preset_name_before: None,
             editing_preset_name: false,
             editing_preset_index: 0,
@@ -285,6 +304,7 @@ impl Default for App {
             meter_unavailable: false,
             meter_input: None,
             meter_restart_pending: false,
+            reopen_failing: false,
         }
     }
 }
@@ -398,6 +418,74 @@ impl App {
             DeviceModel::Mv7Plus | DeviceModel::Mv6Gen2 | DeviceModel::Mvx2uGen2 => true,
             DeviceModel::Mvx2u | DeviceModel::Mv6 | DeviceModel::Mv7 => false,
         }
+    }
+
+    /// The newest firmware, as Shure's archive writes it, when it is newer than
+    /// what the device runs. `None` before the lookup answers, if it failed, in
+    /// demo mode, on a model the archive isn't compared for, and while the
+    /// installed version is unknown. Also while the device is disconnected or
+    /// its settings were never read on this connection: the version shown is
+    /// from before an unplug, and the device may be being updated meanwhile,
+    /// as the notice says to do.
+    pub fn firmware_update(&self) -> Option<&str> {
+        if self.settings_never_read || !self.device_connected {
+            return None;
+        }
+        match self
+            .latest_firmware
+            .as_ref()?
+            .status(self.device_model, &self.device_state.firmware_version)?
+        {
+            FirmwareStatus::UpdateAvailable(newest) => Some(newest),
+            FirmwareStatus::UpToDate => None,
+        }
+    }
+
+    /// Once no update shows (a readback found it installed, or the device was
+    /// lost), the notice closes and focus leaves the Firmware row, which is
+    /// no longer a stop, for the first Info control left.
+    pub fn settle_firmware(&mut self) {
+        if self.firmware_update().is_none() {
+            self.firmware_notice_visible = false;
+        }
+        if self.active_tab == Tab::Info
+            && let Some(&first) = self.info_controls().first()
+            && !self.info_controls().contains(&self.focus)
+        {
+            self.focus = first;
+        }
+    }
+
+    /// Whether the firmware notice shows, and takes the keys.
+    pub fn firmware_notice_open(&self) -> bool {
+        self.firmware_notice_visible && self.firmware_update().is_some()
+    }
+
+    /// The Info tab's controls, in the order they are drawn.
+    fn info_controls(&self) -> Vec<Focus> {
+        [
+            (self.device_model.has_device_rename(), Focus::DeviceName),
+            (self.firmware_update().is_some(), Focus::Firmware),
+            (self.supports_factory_reset(), Focus::FactoryReset),
+        ]
+        .into_iter()
+        .filter_map(|(shown, focus)| shown.then_some(focus))
+        .collect()
+    }
+
+    /// The Info control after (`forward`) or before the focused one, wrapping.
+    /// Focus that isn't on one of them moves to the first.
+    fn info_step(&self, forward: bool) -> Focus {
+        let controls = self.info_controls();
+        let Some(&first) = controls.first() else {
+            return self.focus;
+        };
+        let Some(at) = controls.iter().position(|&focus| focus == self.focus) else {
+            return first;
+        };
+        let count = controls.len();
+        let next = if forward { at + 1 } else { at + count - 1 };
+        controls[next % count]
     }
 
     /// Returns true when the EQ tab shows the 5 parametric bands. MVX2U Gen 1
@@ -533,6 +621,7 @@ impl App {
     /// controls no longer on screen. The Presets tab keeps its focus, so loading
     /// a preset leaves you on its slot.
     pub fn settle_focus(&mut self, mode_before: InputMode) {
+        self.settle_firmware();
         let eq_focus_hidden = match self.focus {
             Focus::Tone => self.eq_bands_shown(),
             Focus::EqBandSelect | Focus::EqGain(_) => !self.eq_bands_shown(),
@@ -602,6 +691,30 @@ impl App {
     /// then why nothing is read, and a replug reads it or waits again.
     pub fn is_waiting_for_device(&self) -> bool {
         self.waiting_for_device && self.device_connected
+    }
+
+    /// Shown disconnected, outside demo mode: writes other than mute are
+    /// refused before anything is sent (`main.rs::refused_while_disconnected()`).
+    pub fn shown_disconnected(&self) -> bool {
+        !self.device_connected && !self.demo_mode
+    }
+
+    /// The status for a write refused while the device is shown disconnected.
+    /// No reconnect hint: the status that marked it lost gave the right one.
+    pub fn disconnected_refusal(&self) -> String {
+        format!(
+            "Nothing sent: {} is disconnected.",
+            self.device_model.display_name()
+        )
+    }
+
+    /// Nothing could be sent, so no control shows, not even Mute: another
+    /// shurectl holds the device, or the settings were never read on a device
+    /// that isn't connected (one plugged back in that can't be opened, or an
+    /// `r` that lost it). The never-read screen offers Mute only to a device
+    /// that can take it, since a mute press that fails leaves the mic live.
+    pub fn shows_no_controls(&self) -> bool {
+        self.is_waiting_for_device() || (self.settings_never_read && !self.device_connected)
     }
 
     /// Select a visible, available tab (shared by keyboard and mouse navigation).
@@ -686,8 +799,12 @@ impl App {
                 | DeviceModel::Mv6Gen2,
             ) => Focus::LedBehavior,
             (Tab::Presets, _) => Focus::PresetName(0),
-            (Tab::Info, model) if model.has_device_rename() => Focus::DeviceName,
-            (Tab::Info, _) => Focus::FactoryReset,
+            // Models with no Info control keep the old, inert Factory Reset focus.
+            (Tab::Info, _) => self
+                .info_controls()
+                .first()
+                .copied()
+                .unwrap_or(Focus::FactoryReset),
         };
     }
 
@@ -994,15 +1111,7 @@ impl App {
             }
             (Tab::Presets, _, _, _) => Focus::PresetName(0),
 
-            // Info: Device Name ↔ Factory Reset where both exist.
-            (Tab::Info, Focus::DeviceName, _, _) if self.supports_factory_reset() => {
-                Focus::FactoryReset
-            }
-            (Tab::Info, Focus::FactoryReset, model, _) if model.has_device_rename() => {
-                Focus::DeviceName
-            }
-
-            _ => self.focus,
+            (Tab::Info, _, _, _) => self.info_step(true),
         };
     }
 
@@ -1257,15 +1366,7 @@ impl App {
             (Tab::Presets, Focus::PresetActions(i), _, _) => Focus::PresetName(*i),
             (Tab::Presets, _, _, _) => Focus::PresetName(0),
 
-            // Info: Device Name ↔ Factory Reset where both exist.
-            (Tab::Info, Focus::DeviceName, _, _) if self.supports_factory_reset() => {
-                Focus::FactoryReset
-            }
-            (Tab::Info, Focus::FactoryReset, model, _) if model.has_device_rename() => {
-                Focus::DeviceName
-            }
-
-            _ => self.focus,
+            (Tab::Info, _, _, _) => self.info_step(false),
         };
     }
 
@@ -1302,8 +1403,7 @@ impl App {
     // ── Value adjustment helpers ──────────────────────────────────────────────
     /// Increment the focused parameter by `delta` (usually ±1).
     pub fn adjust_focused(&mut self, delta: i32) -> Option<DeviceAction> {
-        // No control shows while waiting for another shurectl.
-        if self.is_waiting_for_device() {
+        if self.shows_no_controls() {
             return None;
         }
         match self.focus {
@@ -1502,9 +1602,7 @@ impl App {
     /// Every press goes to the control focused now, so a control whose toggle
     /// moves focus (Mode) must never be more than one press from any option.
     pub fn toggle_focused(&mut self) -> Option<DeviceAction> {
-        // No control shows while waiting for another shurectl: nothing
-        // could be sent, Mute included, while it holds the device.
-        if self.is_waiting_for_device() {
+        if self.shows_no_controls() {
             return None;
         }
         let mut action = None;
@@ -1714,7 +1812,9 @@ impl App {
             // Not before a readback: it would compare against defaults.
             Focus::PresetActions(i) => {
                 if self.presets[i].is_some() {
-                    if self.state_unread {
+                    if self.shown_disconnected() {
+                        self.set_err(self.disconnected_refusal());
+                    } else if self.state_unread {
                         self.set_err(STATE_UNREAD_HINT);
                     } else {
                         self.confirming_preset_load = Some(i);
@@ -1856,7 +1956,8 @@ pub const WAITING_FOR_DEVICE: &str =
 
 /// Status for a write refused because the device's settings haven't been read,
 /// and the TUI's note after a mute that still goes through then.
-pub const STATE_UNREAD_HINT: &str = "Settings not read from the device yet — press r to retry.";
+/// `main.rs::unread_hint()` words it with Esc first, as one phrase.
+pub const STATE_UNREAD_HINT: &str = "Settings not read yet — press r to retry.";
 
 /// Status for `g` outside Manual mode.
 const GAIN_CHECK_AUTO: &str =
@@ -1999,6 +2100,82 @@ mod tests {
         app.focus = Focus::DeviceName;
         app.focus_next();
         assert_eq!(app.focus, Focus::DeviceName, "the MV6 has no factory reset");
+    }
+
+    /// The Info tab of `model`, its device on 1.2.0.6 and Shure's archive
+    /// listing 1.3.0 for every compared model.
+    fn info_with_update(model: DeviceModel) -> App {
+        let mut app = App {
+            device_model: model,
+            active_tab: Tab::Info,
+            latest_firmware: Some(crate::firmware::newest_for_every_model("1.3.0")),
+            ..App::default()
+        };
+        app.device_state.firmware_version = "1.2.0.6".into();
+        app
+    }
+
+    /// The Firmware row sits between Device Name and Factory Reset, as drawn,
+    /// and is a stop only while an update is available.
+    #[test]
+    fn info_tab_firmware_row_is_a_focus_stop_only_with_an_update() {
+        let mut app = info_with_update(DeviceModel::Mvx2uGen2);
+        assert_focus_cycle(
+            &mut app,
+            &[
+                Focus::DeviceName,
+                Focus::Firmware,
+                Focus::FactoryReset,
+                Focus::DeviceName,
+            ],
+        );
+        let mut mv6 = info_with_update(DeviceModel::Mv6);
+        assert_focus_cycle(
+            &mut mv6,
+            &[Focus::DeviceName, Focus::Firmware, Focus::DeviceName],
+        );
+        // Not compared: never a stop, whatever the archive says.
+        let mut mv7 = info_with_update(DeviceModel::Mv7);
+        mv7.reset_focus_for_tab();
+        assert_eq!(mv7.focus_ring(), vec![Focus::FactoryReset]);
+        app.latest_firmware = None;
+        assert_focus_cycle(
+            &mut app,
+            &[Focus::DeviceName, Focus::FactoryReset, Focus::DeviceName],
+        );
+    }
+
+    /// Never read on this connection, or unplugged, the version shown is from
+    /// before an unplug, after which the device may run the update: no badge,
+    /// no notice.
+    #[test]
+    fn no_firmware_update_shows_while_the_settings_are_unread_or_unplugged() {
+        let mut app = info_with_update(DeviceModel::Mvx2uGen2);
+        app.firmware_notice_visible = true;
+        assert_eq!(app.firmware_update(), Some("1.3.0"));
+        app.settings_never_read = true;
+        assert_eq!(app.firmware_update(), None);
+        assert!(!app.firmware_notice_open());
+        // Unplugged after a read, perhaps to be updated on the phone.
+        app.settings_never_read = false;
+        app.device_connected = false;
+        assert_eq!(app.firmware_update(), None);
+    }
+
+    /// A readback that finds the update installed closes the notice and moves
+    /// focus off the Firmware row, which is no longer a stop.
+    #[test]
+    fn settle_focus_leaves_the_firmware_row_once_the_update_is_installed() {
+        let mut app = info_with_update(DeviceModel::Mv7Plus);
+        app.focus = Focus::Firmware;
+        app.firmware_notice_visible = true;
+        app.settle_focus(app.device_state.mode);
+        assert_eq!(app.focus, Focus::Firmware, "nothing changed");
+        assert!(app.firmware_notice_open());
+        app.device_state.firmware_version = "1.3.0.4".into();
+        app.settle_focus(app.device_state.mode);
+        assert_eq!(app.focus, Focus::DeviceName);
+        assert!(!app.firmware_notice_visible);
     }
 
     #[test]

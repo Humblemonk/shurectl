@@ -1,0 +1,45 @@
+{"scenario": "firmware-update-notice", "models": ["mvx2u-gen2", "mv6", "mv6-gen2", "mv7plus"], "modes": ["fake"], "size": [80, 24]}
+{"device": {"firmware": "1.2.0.6"}}
+{"key": "r"}
+{"expect": {"screen_not_contains": "UPDATE", "firmware_notice": false}}
+{"latest_firmware": "1.3.0"}
+{"expect": {"screen_contains": "[↑ UPDATE 1.3.0]", "no_packets": true}}
+{"key": "?"}
+{"expect": {"help_visible": true, "screen_contains": ["u                  Firmware update details", "Wheel: adjust"]}}
+{"key": "Esc"}
+{"key": "u"}
+{"expect": {"firmware_notice": true, "screen_contains": ["[u/Esc] Close", "Firmware Update", "Installed  : 1.2.0.6", "Latest     : 1.3.0", "update it in the MOTIV mobile app."], "no_packets": true}}
+{"key": "Right"}
+{"expect": {"firmware_notice": true, "no_packets": true}}
+{"key": "Esc"}
+{"expect": {"firmware_notice": false, "screen_not_contains": "Firmware Update"}}
+{"click_on": "[↑ UPDATE"}
+{"expect": {"firmware_notice": true, "no_packets": true}}
+{"click": [2, 10]}
+{"expect": {"firmware_notice": false, "no_packets": true}}
+{"click_on": "Info"}
+{"expect": {"tab": "Info", "screen_contains": "Firmware     : 1.2.0.6  Update 1.3.0 available in the MOTIV mobile app"}}
+{"click_on": "Firmware     :"}
+{"expect": {"focus": "Firmware", "firmware_notice": false, "screen_contains": "Firmware     : 1.2.0.6  Update 1.3.0 available  [Enter] details"}}
+{"key": "Enter"}
+{"expect": {"firmware_notice": true, "no_packets": true}}
+{"key": "u"}
+{"expect": {"firmware_notice": false}}
+{"key": "Up"}
+{"expect": {"focus": "DeviceName"}}
+{"key": "Down"}
+{"expect": {"focus": "Firmware"}}
+{"key": "Enter"}
+{"expect": {"firmware_notice": true}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false, "firmware_notice": false, "focus": "DeviceName", "screen_not_contains": ["UPDATE", "Firmware Update", "Update 1.3.0 available"]}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "firmware_notice": false, "screen_contains": "[↑ UPDATE 1.3.0]"}}
+{"device": {"firmware": "1.3.0.2"}}
+{"key": "r"}
+{"expect": {"focus": "DeviceName", "screen_contains": "Firmware     : 1.3.0.2  Up to date", "screen_not_contains": "UPDATE"}}
+{"key": "u"}
+{"expect": {"firmware_notice": false, "no_packets": true}}
