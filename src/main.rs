@@ -2638,7 +2638,7 @@ fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
     app.device_state.muted = false;
     app.mute_unconfirmed = true;
-    // It may be being updated (the notice says to unplug it for that): no
+    // It may be being updated (the notice says to connect it to a phone): no
     // update shows now, so the notice closes, or it would reopen by itself
     // at the reconnect, and focus leaves the Firmware row.
     app.settle_firmware();
