@@ -1314,22 +1314,29 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
     }
 }
 
-/// While the too-small notice hides what a key would change, keys only quit:
-/// Ctrl+C always, and `q` unless it is being typed into a name or held back
-/// after a failed reconnect cut a prompt or name edit short
-/// (`App::input_cut_short`). Any key still disarms a half-clicked preset
-/// action, as it does normally.
+/// While the too-small notice hides what a key would change, keys only quit.
+/// Ctrl+C always does. While a name is being edited nothing else does (Ctrl+Q
+/// too would be a `q` meant for the name). While keys are held back after a
+/// failed reconnect cut a prompt or name edit short (`App::input_cut_short`),
+/// `q` doesn't but Ctrl+Q does, as at full size. Otherwise `q` quits too. Any
+/// key still disarms a half-clicked preset action, as it does normally.
 fn handle_key_too_small(app: &mut App, code: KeyCode, mods: KeyModifiers) {
     app.armed_preset_action = None;
-    let typed =
-        (app.editing_name() || app.input_cut_short) && !mods.contains(KeyModifiers::CONTROL);
-    app.should_quit |= is_quit_key(code, mods) && !typed;
+    app.should_quit |= if app.editing_name() {
+        is_ctrl_c(code, mods)
+    } else {
+        let held_back = app.input_cut_short && !mods.contains(KeyModifiers::CONTROL);
+        is_quit_key(code, mods) && !held_back
+    };
 }
 
 /// The keys that quit: `q` and Ctrl+C.
 fn is_quit_key(code: KeyCode, mods: KeyModifiers) -> bool {
-    matches!(code, KeyCode::Char('q') | KeyCode::Char('Q'))
-        || (code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL))
+    matches!(code, KeyCode::Char('q') | KeyCode::Char('Q')) || is_ctrl_c(code, mods)
+}
+
+fn is_ctrl_c(code: KeyCode, mods: KeyModifiers) -> bool {
+    code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL)
 }
 
 /// The action a key asks for, after applying its UI-only effects.
@@ -5678,6 +5685,15 @@ mod tests {
         assert_eq!(app.name_draft, "Quiet");
         assert!(app.editing_preset_name);
         assert_eq!(app.armed_preset_action, None);
+        // Nor does `q` with a modifier: only Ctrl+C quits while editing.
+        for mods in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::SHIFT,
+        ] {
+            handle_key_too_small(&mut app, KeyCode::Char('q'), mods);
+            assert!(!app.should_quit, "{mods:?}");
+        }
         handle_key_too_small(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(app.should_quit);
 
@@ -5694,12 +5710,26 @@ mod tests {
         assert!(!app.should_quit && app.input_cut_short);
         handle_key_too_small(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(app.should_quit);
+        let mut app = App {
+            input_cut_short: true,
+            ..App::default()
+        };
+        handle_key_too_small(&mut app, KeyCode::Char('q'), KeyModifiers::CONTROL);
+        assert!(app.should_quit);
 
+        // Not editing, the keys that quit are the usual ones.
         let mut app = App::default();
         handle_key_too_small(&mut app, KeyCode::Enter, KeyModifiers::NONE);
         assert!(!app.should_quit);
-        handle_key_too_small(&mut app, KeyCode::Char('q'), KeyModifiers::NONE);
-        assert!(app.should_quit);
+        for (code, mods) in [
+            (KeyCode::Char('q'), KeyModifiers::NONE),
+            (KeyCode::Char('q'), KeyModifiers::CONTROL),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL),
+        ] {
+            let mut app = App::default();
+            handle_key_too_small(&mut app, code, mods);
+            assert!(app.should_quit, "{code:?} {mods:?}");
+        }
     }
 
     /// A Gen 1 balance of 0 (all mic) must not load as a Mic Level of 0, which
