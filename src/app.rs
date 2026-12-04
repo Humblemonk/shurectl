@@ -217,7 +217,8 @@ pub struct App {
     /// for it must not act on the Mute-only screen: Enter would toggle Mute,
     /// unmuting a muted mic, and a `q` in a name would quit. Enter, Space or
     /// Esc ends it, saying nothing was sent; other typing is ignored, saying
-    /// so. Any other key, a click or a readback that works also ends it.
+    /// so. Any other key, a click, a wheel step or a readback that works also
+    /// ends it.
     pub input_cut_short: bool,
     /// Mute shows OFF because nothing could read it, not because the device
     /// said so (`main.rs::mark_never_read()`, `keep_read_settings_unread()`,

@@ -1146,17 +1146,18 @@ fn step(
         // screen, unless it is another tick on the same control: writes stay in
         // input order, and each one's `before` holds only its own change. A
         // button release, resize or focus change can't act, so the burst goes on.
-        let can_act = scroll_target.is_some()
-            || matches!(
-                event,
-                Event::Key(KeyEvent {
-                    kind: KeyEventKind::Press,
-                    ..
-                }) | Event::Mouse(MouseEvent {
-                    kind: MouseEventKind::Down(_),
-                    ..
-                })
-            );
+        let can_act = match event {
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                ..
+            }) => true,
+            Event::Mouse(MouseEvent { kind, .. }) => is_mouse_input(kind),
+            Event::Key(_)
+            | Event::Resize(_, _)
+            | Event::FocusGained
+            | Event::FocusLost
+            | Event::Paste(_) => false,
+        };
         let same_control = matches!(
             (&loop_state.pending_scroll, scroll_target),
             (Some(pending), Some(Some(mouse::Target::Control(focus)))) if pending.focus == focus
@@ -1196,8 +1197,10 @@ fn step(
                 handle_key(app, key.code, key.modifiers)
             }
             Event::Mouse(event) => {
-                // A click is no more typing for a name edit cut short.
-                if !matches!(event.kind, MouseEventKind::Moved) {
+                // A click or wheel step is no more typing for a prompt or name
+                // edit cut short; pointer movement, drags, horizontal scroll
+                // and a button release from an earlier click are not.
+                if is_mouse_input(event.kind) {
                     app.input_cut_short = false;
                 }
                 let action = mouse::handle_mouse(app, event, hits)
@@ -2258,17 +2261,25 @@ fn is_rejected(e: &anyhow::Error) -> bool {
     e.downcast_ref::<device::Rejected>().is_some()
 }
 
-/// Say why a click or wheel step aimed at the previous frame did nothing,
-/// after what the pending wheel write said (an error, or a re-read's new
-/// values), which matters more.
-fn note_stale_mouse(app: &mut App, kind: MouseEventKind) {
+/// Whether a mouse event is an intentional click or vertical wheel step, rather
+/// than pointer movement, a drag, a button release or horizontal scroll.
+fn is_mouse_input(kind: MouseEventKind) -> bool {
     match kind {
-        MouseEventKind::Down(_) | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {}
+        MouseEventKind::Down(_) | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => true,
         MouseEventKind::Up(_)
         | MouseEventKind::Drag(_)
         | MouseEventKind::Moved
         | MouseEventKind::ScrollLeft
-        | MouseEventKind::ScrollRight => return,
+        | MouseEventKind::ScrollRight => false,
+    }
+}
+
+/// Say why a click or wheel step aimed at the previous frame did nothing,
+/// after what the pending wheel write said (an error, or a re-read's new
+/// values), which matters more.
+fn note_stale_mouse(app: &mut App, kind: MouseEventKind) {
+    if !is_mouse_input(kind) {
+        return;
     }
     // Added once however many clicks are dropped, and never so that it
     // pushes "press r" off an 80-column status bar: that hint shows while
@@ -4851,6 +4862,119 @@ mod tests {
                 "{focus:?}"
             );
             assert!(app.status_message.contains(STATE_UNREAD_HINT), "{focus:?}");
+        }
+    }
+
+    /// Releasing a mouse button pressed before a failed reconnect cut a prompt
+    /// or name edit short (or dragging, moving or scrolling sideways) must not
+    /// silently clear `input_cut_short`; only intentional clicks and vertical
+    /// wheel steps do.
+    #[test]
+    fn only_clicks_and_vertical_scroll_clear_input_cut_short() {
+        let now = Instant::now();
+        let hits = mouse::HitMap::default();
+        let read_failed = anyhow::anyhow!("no usable reply");
+        let make_app = || {
+            let mut app = App {
+                device_model: DeviceModel::Mvx2uGen2,
+                active_tab: app::Tab::Info,
+                focus: app::Focus::DeviceName,
+                editing_device_name: true,
+                name_draft: "Studio".into(),
+                ..App::default()
+            };
+            mark_never_read(&mut app, "", &read_failed);
+            app.device_state.muted = true;
+            assert!(app.input_cut_short);
+            app
+        };
+        let mouse_ev = |kind| {
+            Some(Event::Mouse(MouseEvent {
+                kind,
+                column: 0,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }))
+        };
+
+        let passive = [
+            MouseEventKind::Up(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Right),
+            MouseEventKind::Up(MouseButton::Middle),
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Drag(MouseButton::Right),
+            MouseEventKind::Drag(MouseButton::Middle),
+            MouseEventKind::Moved,
+            MouseEventKind::ScrollLeft,
+            MouseEventKind::ScrollRight,
+        ];
+        let mut app = make_app();
+        let mut device = None;
+        let mut loop_state = LoopState::new(now);
+        for kind in passive {
+            step(
+                &mut app,
+                &mut device,
+                &hits,
+                true,
+                mouse_ev(kind),
+                now,
+                &mut loop_state,
+            );
+            assert!(app.input_cut_short, "{kind:?} should keep input_cut_short");
+        }
+        // Enter after a button release still hits the guard instead of unmuting.
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            Some(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+            ))),
+            now,
+            &mut loop_state,
+        );
+        assert!(app.device_state.muted && !app.input_cut_short);
+
+        // Below MIN_SIZE mouse events are dropped and keep input_cut_short.
+        let mut too_small = make_app();
+        let mut loop_state = LoopState::new(now);
+        step(
+            &mut too_small,
+            &mut device,
+            &hits,
+            false,
+            mouse_ev(MouseEventKind::Down(MouseButton::Left)),
+            now,
+            &mut loop_state,
+        );
+        assert!(too_small.input_cut_short);
+
+        let intentional = [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Down(MouseButton::Right),
+            MouseEventKind::Down(MouseButton::Middle),
+            MouseEventKind::ScrollUp,
+            MouseEventKind::ScrollDown,
+        ];
+        for kind in intentional {
+            let mut app = make_app();
+            let mut loop_state = LoopState::new(now);
+            step(
+                &mut app,
+                &mut device,
+                &hits,
+                true,
+                mouse_ev(kind),
+                now,
+                &mut loop_state,
+            );
+            assert!(
+                !app.input_cut_short,
+                "{kind:?} should clear input_cut_short"
+            );
         }
     }
 
