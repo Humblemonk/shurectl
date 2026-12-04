@@ -1,0 +1,17 @@
+{"scenario": "led-refresh-settles-focus", "models": ["mv7plus"], "modes": ["fake"]}
+{"key": "Tab", "repeat": 4}
+{"key": "Enter"}
+{"key": "Down", "repeat": 2}
+{"key": "Enter"}
+{"key": "Down"}
+{"expect": {"focus": "LedPulsingR", "screen_contains": "Pulsing R"}}
+{"key": "r"}
+{"expect": {"focus": "LedBehavior", "screen_not_contains": "Pulsing R"}}
+{"key": "Right"}
+{"expect": {"focus": "LedBehavior", "no_packets": true}}
+{"key": "Down"}
+{"expect": {"focus": "LedBrightness"}}
+{"key": "Down"}
+{"expect": {"focus": "LedTheme"}}
+{"key": "r"}
+{"expect": {"focus": "LedTheme"}}
