@@ -131,6 +131,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | Scenario | Models | Runs in | Checks that |
 | --- | --- | --- | --- |
 | `preset-save-load-delete` | all | fake, demo | `s` saves the current settings, Enter and Enter in the load box load them back but leave mute alone (`r` reads it back), `d` deletes without sending |
+| `preset-auto-summary` | all | fake, demo | Saving in Auto Level shows `Auto` without the unused Manual gain on every model's preset card, and saving in Manual shows the gain without `Auto` |
 | `preset-load-confirm` | all | fake | Enter on Load opens the load box listing what would change (a gain set on the device) and sends nothing; Esc, another key, Cancel and a click on a slot's Load button behind it each cancel; a click on the box's text does nothing; the box's Load button loads; a matching preset says so |
 | `preset-load-confirm-phantom` | MVX2U, MVX2U Gen 2 | fake, demo | A preset that switches 48V on shows it in the caution colour, and cancelling sends nothing |
 | `preset-name-edit` | all | fake, demo | Renaming takes typed text including `q`; Ctrl-C doesn't quit while editing; Esc or clicking away cancels |
