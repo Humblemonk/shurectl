@@ -5,11 +5,11 @@ Mvx2u Manual adv=false muted=false locked=false Main band=0 Phantom 06eeb92584cf
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Lock 8d54f17792ed66ac
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Mode 87ddfbab2ec5e4e8
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Mute 7a3d6d1ff084a334
-Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqEnable 44380d0051291c85
+Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqEnable fdca286bb86e5d08
 Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandSelect b8c08f308026ba8f
 Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandEnable(0) 3df75425bdd2532d
 Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 07f875a749fda010
-Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqEnable 6aab3e6bcbbdf7f6
+Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqEnable 72c30c033c51ce31
 Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 27bcef6910603794
 Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandEnable(2) 5db717a81889a226
 Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqGain(2) 050c71ac344b7ef6
@@ -32,11 +32,11 @@ Mvx2u Manual adv=false muted=true locked=true Main band=0 Phantom 1ed7ec8223655e
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Lock 8834a8472f72e940
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Mode 394e889fcb90ee23
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Mute 180eac68a6ac8ac7
-Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable 44380d0051291c85
+Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable fdca286bb86e5d08
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandSelect b8c08f308026ba8f
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandEnable(0) 3df75425bdd2532d
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 07f875a749fda010
-Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqEnable 6aab3e6bcbbdf7f6
+Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqEnable 72c30c033c51ce31
 Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 27bcef6910603794
 Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandEnable(2) 5db717a81889a226
 Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqGain(2) 050c71ac344b7ef6

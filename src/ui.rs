@@ -2654,13 +2654,21 @@ fn draw_gen1_eq_tab(f: &mut UiFrame, app: &App, area: Rect) {
     let eq_en_focused = app.focus == Focus::EqEnable;
     let band_sel_focused = app.focus == Focus::EqBandSelect;
     let mut spans = vec![
-        Span::styled("EQ:  ", Style::default().fg(C_DIM)),
+        Span::styled(
+            "EQ:  ",
+            Style::default().fg(if eq_en_focused { C_FOCUS } else { C_DIM }),
+        ),
         bool_span(app.device_state.eq_enabled),
         Span::styled("   ", Style::default()),
     ];
     spans.extend(selected_band_spans(app, band_sel_focused));
-    let header =
-        Paragraph::new(Line::from(spans)).block(focus_border(eq_en_focused || band_sel_focused));
+    let header = Paragraph::new(with_hint(
+        spans,
+        eq_en_focused,
+        "  [Enter] toggle",
+        header_inner.width,
+    ))
+    .block(focus_border(eq_en_focused || band_sel_focused));
     f.render_widget(header, chunks[0]);
 
     // ── Band columns ──────────────────────────────────────────────────────────
@@ -5561,6 +5569,57 @@ mod tests {
             ..App::default()
         };
         assert!(header_text(&demo).contains("[DEMO"));
+    }
+
+    #[test]
+    fn gen1_eq_enable_highlights_label_and_shows_hint_when_focused() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for (width, height) in [MIN_SIZE, (120, 40)] {
+            for (focus, expected_fg, expects_hint) in [
+                (Focus::EqEnable, C_FOCUS, true),
+                (Focus::EqBandSelect, C_DIM, false),
+            ] {
+                let mut app = App {
+                    device_model: DeviceModel::Mvx2u,
+                    active_tab: Tab::Eq,
+                    focus,
+                    ..App::default()
+                };
+                app.device_state.mode = InputMode::Manual;
+                let mut terminal =
+                    Terminal::new(TestBackend::new(width, height)).expect("terminal");
+                terminal
+                    .draw(|f| {
+                        draw(f, &app);
+                    })
+                    .expect("draw");
+                let buffer = terminal.backend().buffer();
+                let text = buffer_text(buffer);
+                assert_eq!(
+                    text.contains("[Enter] toggle"),
+                    expects_hint,
+                    "{focus:?} at {width}x{height}:\n{text}"
+                );
+                let (eq_x, eq_y) = text
+                    .lines()
+                    .enumerate()
+                    .find_map(|(y, line)| {
+                        line.find("EQ:").map(|byte| {
+                            (
+                                u16::try_from(line[..byte].chars().count()).expect("col"),
+                                u16::try_from(y).expect("row"),
+                            )
+                        })
+                    })
+                    .expect("EQ: label on screen");
+                assert_eq!(
+                    buffer[(eq_x, eq_y)].fg,
+                    expected_fg,
+                    "{focus:?} at {width}x{height}"
+                );
+            }
+        }
     }
 
     // ── enum_options ──────────────────────────────────────────────────────────
