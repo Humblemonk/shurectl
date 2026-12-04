@@ -1402,12 +1402,31 @@ impl App {
 
     // ── Value adjustment helpers ──────────────────────────────────────────────
     /// Increment the focused parameter by `delta` (usually ±1). Returns `None`
-    /// when the control isn't adjustable or is already at its floor/ceiling so
-    /// the step would not change the value.
+    /// when the control isn't adjustable, or when it is already at its
+    /// floor/ceiling while connected with read settings (while unread or
+    /// disconnected, the action is still returned so `handle_key()` refuses it
+    /// with a reason).
     pub fn adjust_focused(&mut self, delta: i32) -> Option<DeviceAction> {
         if self.shows_no_controls() {
             return None;
         }
+        // Only skip a clamped no-op while the settings are read and the device
+        // is connected; otherwise return the action so `handle_key()` refuses
+        // it with the unread or disconnected status.
+        let emit_clamped = self.state_unread || self.shown_disconnected();
+        let step_u8 = |value: &mut u8, delta: i32, min: u8, max: u8| -> Option<u8> {
+            let next = i32::from(*value)
+                .saturating_add(delta)
+                .clamp(i32::from(min), i32::from(max)) as u8;
+            (next != *value || emit_clamped).then(|| {
+                *value = next;
+                next
+            })
+        };
+        let step_rgb =
+            |rgb: &mut [u8; 3], channel: usize, delta: i32, action: fn([u8; 3]) -> DeviceAction| {
+                step_u8(&mut rgb[channel], delta, 0, 255).map(|_| action(*rgb))
+            };
         match self.focus {
             Focus::Gain => {
                 if self.gain_locked() {
@@ -1421,7 +1440,7 @@ impl App {
                 let next = self
                     .device_model
                     .snap_gain_tenths(u16::try_from(moved).unwrap_or(u16::MAX));
-                (next != self.device_state.gain_tenths).then(|| {
+                (next != self.device_state.gain_tenths || emit_clamped).then(|| {
                     self.device_state.gain_tenths = next;
                     DeviceAction::SetGain(next)
                 })
@@ -1450,7 +1469,7 @@ impl App {
                 let next = i32::from(self.device_state.tone)
                     .saturating_add(delta)
                     .clamp(-10, 10) as i8;
-                (next != self.device_state.tone).then(|| {
+                (next != self.device_state.tone || emit_clamped).then(|| {
                     self.device_state.tone = next;
                     DeviceAction::SetMv6Tone(next)
                 })
@@ -1560,7 +1579,7 @@ impl App {
                     .saturating_add(delta.saturating_mul(i32::from(model.eq_step_tenths())));
                 // Land on the step grid even if the device reported an off-grid value.
                 let next = model.snap_eq_gain_tenths(moved.clamp(-80, 60) as i16);
-                (next != band.gain_db).then(|| {
+                (next != band.gain_db || emit_clamped).then(|| {
                     band.gain_db = next;
                     DeviceAction::SetEqBandGain(b, next)
                 })
@@ -1920,29 +1939,6 @@ impl App {
             ..App::default()
         }
     }
-}
-
-/// Step a `u8` slider by `delta` within `min..=max`, returning the new value
-/// only when it changed.
-fn step_u8(value: &mut u8, delta: i32, min: u8, max: u8) -> Option<u8> {
-    let next = i32::from(*value)
-        .saturating_add(delta)
-        .clamp(i32::from(min), i32::from(max)) as u8;
-    (next != *value).then(|| {
-        *value = next;
-        next
-    })
-}
-
-/// Step one RGB channel by `delta` within `0..=255`, returning `action(rgb)`
-/// only when the channel changed.
-fn step_rgb(
-    rgb: &mut [u8; 3],
-    channel: usize,
-    delta: i32,
-    action: fn([u8; 3]) -> DeviceAction,
-) -> Option<DeviceAction> {
-    step_u8(&mut rgb[channel], delta, 0, 255).map(|_| action(*rgb))
 }
 
 /// Status while the first readback waits for another shurectl
@@ -2745,6 +2741,34 @@ mod tests {
             assert!(led.adjust_focused(1).is_none(), "{focus:?} ceiling");
             assert!(led.adjust_focused(-1).is_some(), "{focus:?} off ceiling");
         }
+
+        // While unread or shown disconnected, a press at a limit still returns
+        // an action so `handle_key()` refuses it with a reason; demo mode still
+        // returns None.
+        let mut unread = App {
+            device_model: DeviceModel::Mv6,
+            focus: Focus::Gain,
+            state_unread: true,
+            ..App::default()
+        };
+        unread.device_state.gain_tenths = 360;
+        assert!(matches!(
+            unread.adjust_focused(1),
+            Some(DeviceAction::SetGain(360))
+        ));
+        let mut lost = App {
+            device_model: DeviceModel::Mv6,
+            focus: Focus::MonitorMix,
+            device_connected: false,
+            ..App::default()
+        };
+        lost.device_state.monitor_mix = 0;
+        assert!(matches!(
+            lost.adjust_focused(-1),
+            Some(DeviceAction::SetMonitorMix(0))
+        ));
+        lost.demo_mode = true;
+        assert!(lost.adjust_focused(-1).is_none());
     }
 
     #[test]

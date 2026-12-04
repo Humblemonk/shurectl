@@ -69,7 +69,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `mute-poll-finds-the-device-gone` | all | fake | Unplugged at 0.5 s, the device shows as disconnected by the mute poll at 1 s, before the 2 s presence poll |
 | `gain-adjust` | all but MV7 | fake | ←/→ step gain by 1 dB and send GAIN |
 | `gain-limits-60db` | MVX2U, MVX2U Gen 2 | fake | Gain clamps at 0 and 60 dB, and sends nothing past either end |
-| `gain-limits-36db` | MV6, MV6 Gen 2, MV7, MV7+ | fake | Gain clamps at 0 and 36 dB, and sends nothing past either end |
+| `gain-limits-36db` | MV6, MV6 Gen 2, MV7, MV7+ | fake | Gain clamps at 0 and 36 dB, sends nothing past either end while connected, and still explains why a press at a limit is refused while unread or disconnected |
 | `gain-lock-blocks-gain` | MV6, MV6 Gen 2, MVX2U Gen 2 | fake | Gain Lock sends GAIN_LOCK and shows LOCKED; ←/→ on Gain then send nothing |
 | `monitor-mix-adjust` | all | fake, demo | Monitor Mix (Mic Level on some models) moves 1% per press, clamps at 0 and 100%, and sends nothing past either end |
 | `monitor-mix-packets` | MVX2U | fake, demo | The Gen 1 slider sends MONITOR_MIX |

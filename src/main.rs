@@ -842,7 +842,8 @@ struct PendingScroll {
     action: DeviceAction,
     /// When the burst began.
     started: Instant,
-    /// The state before the burst's first tick, put back if its write fails.
+    /// The state before the burst's first tick, put back if its write fails
+    /// and compared in `flush_scroll()` to skip a burst that changed nothing.
     before: protocol::DeviceState,
 }
 
