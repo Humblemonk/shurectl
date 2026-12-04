@@ -4002,7 +4002,7 @@ fn help_lines(model: DeviceModel, firmware_key: bool) -> Vec<Line<'static>> {
         help_row("Enter (on name)", "Rename preset"),
         help_row("Enter (on actions)", "Load preset (shows changes first)"),
         help_row("s", "Save current settings to slot"),
-        help_row("d / Delete", "Delete preset"),
+        help_row("d / Delete", "Delete preset (on actions)"),
         // No spacer above on any model: with the `u` row the overlay fills
         // 80x24, and without it the footer stays where it is elsewhere.
         Line::from(Span::styled(

@@ -8,10 +8,11 @@
 //! real hardware.
 //!
 //! Its input is one JSON object per line: an input (`key`, `type`, `click`,
-//! `click_on`, `wheel`, `resize`, `tick`, `device`, `meter`, `preset_dir`), an
-//! `expect` line, a `query`, `record` or `reset`. Every line is answered with one
-//! JSON line: the screen, the `App` fields, the packets since the previous line
-//! and any failed expectations. `.claude/skills/qa/SKILL.md` documents the lines.
+//! `click_on`, `wheel`, `resize`, `tick`, `device`, `meter`, `preset_dir`,
+//! `latest_firmware`), an `expect` line, a `query`, `record` or `reset`. Every
+//! line is answered with one JSON line: the screen, the `App` fields, the
+//! packets since the previous line and any failed expectations.
+//! `.claude/skills/qa/SKILL.md` documents the lines.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

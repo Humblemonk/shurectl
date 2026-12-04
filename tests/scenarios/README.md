@@ -28,9 +28,8 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 - Connection: recovery from an I/O failure with `r`; poll timing (no disconnect before the
   first poll); `r` in demo mode; the never-read screens after a first readback that fails
   (the harness's startup readback can't fail yet; unit tests in `main.rs` cover them)
-- Presets: an empty slot; name length limit; `s` and `d` on the name row; loading while
-  disconnected. (Which SETs each load sends, in what order, is `preset_loads_match_golden`
-  in `main.rs`.)
+- Presets: an empty slot; name length limit; `s` and `d` on the name row. (Which SETs each
+  load sends, in what order, is `preset_loads_match_golden` in `main.rs`.)
 - Info: device name length limit; Tab or `q` while Factory Reset is armed; the help overlay
   matches the readme key table
 
@@ -64,8 +63,14 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `mute-toggle` | all but MV7 | fake, demo | Enter and Space toggle Mute, send MUTE, and show `● ON` in the error colour |
 | `mute-follows-the-device` | all | fake | Mute changed on the device itself (its mute button) shows within a second with a status saying so; a mute from shurectl stays as it is |
 | `mute-elsewhere-keeps-step` | all | fake | A gain step right after the mic's mute button was pressed still goes out, and the mute shows |
+| `step-reads-device-first` | all | fake | A gain step after a recent write polls the device first: if gain changed elsewhere, it shows the device's gain instead of stepping from the stale one, and the next press steps from it |
+| `auto-level-step-keeps-moving-gain` | MVX2U, MV7 | fake | In Auto Level mode, a Monitor Mix step still goes out when the pre-step poll sees a changed gain |
+| `auto-level-mic-level-step-keeps-moving-gain` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake | In Auto Level mode, a Mic Level step still goes out when the pre-step poll sees a changed gain, keeping the new gain |
+| `gain-above-max-is-unusable` | all but MV7 | fake | A gain reply above the model's maximum is ignored by the live poll, stops a gain step before writing, and fails `r` instead of showing or stepping from it |
 | `settings-follow-the-device` | all | fake | Gain, Monitor Mix and mode changed elsewhere (a script, MOTIV) show within a second, several at once in one status |
 | `mode-elsewhere-keeps-focus` | all | fake | A mode changed elsewhere keeps focus on a control both modes show, so Enter on Mute still mutes; Gain, gone in Auto, moves focus to Mode |
+| `mode-switch-failed-keeps-mode-focus` | all | fake | A failed Mode switch (I/O error) keeps focus on Mode and the prior mode on screen, so Enter switches to Auto Level after reconnecting |
+| `mode-twice-keeps-mute` | MVX2U Gen 2, MV6, MV7+ | fake | On models with no Auto Level rows, switching to Auto keeps focus on Mode so a second Enter switches back to Manual (focusing Gain) instead of unmuting the mic |
 | `manual-after-auto-re-reads-gain` | MVX2U, MV6 | fake | A TUI switch from Auto to Manual re-reads the gain and names a change in the status, so → steps from the device's Manual gain, not one read in Auto (unconfirmed on these two models); unanswered, the status still names the switch, adds that the settings are unread, and → sends nothing |
 | `playback-level-follows-the-device` | MVX2U Gen 2, MV6 Gen 2, MV7+ | fake | A Playback Level changed elsewhere shows within a second (not polled on the MV6, whose GET is unconfirmed, #99) |
 | `mute-poll-finds-the-device-gone` | all | fake | Unplugged at 0.5 s, the device shows as disconnected by the mute poll at 1 s, before the 2 s presence poll |
@@ -164,6 +169,9 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `unplugged-after-failed-reopen-says-so` | all | fake | An `r` that loses the device and can't open it again says why; pressed again while another shurectl holds the lock, it still says it can't open the device, not that another shurectl has it; an unplug straight after says it was unplugged at the next poll |
 | `unseen-replug-shows-mute-off` | all | fake | A muted mic unplugged and plugged back in between presence polls, found by the live poll, shows Mute OFF until it reconnects, with a hint that doesn't say "plugged back in", and `s` still saves the settings read before; the reconnect then reads Muted again |
 | `replug-unopenable-shows-mute-off` | all | fake | A muted mic plugged back in that can't be opened shows "Settings not read" with Mute OFF, never Muted over a live mic, and the status says why while shurectl retries; unplugged then, it says so; it reconnects once it can be opened |
+| `busy-device-sends-nothing` | all | fake | While another shurectl holds the device lock, Gain and Mute writes send nothing and keep Mute OFF, the live poll skips its turn, and once released the poll catches up and `r` refreshes |
+| `replug-while-busy-waits` | all | fake | Replugging while another shurectl holds the lock shows the waiting screen with no controls (Mute hidden, Enter and `r` send nothing), then loads state on the live poll once the lock is released |
+| `reconnect-failed-read-shows-mute-only` | all | fake | After a replug whose readback fails, the Main tab shows "Settings not read" with only Mute (shown OFF, not the pre-unplug Muted state or gain) until `r` reads the device |
 | `readback-order` | MVX2U Gen 2, MV7+ | fake | A dropped ack doesn't shift the replies of a later `r` |
 | `refused-command-stays-connected` | all | fake | A refused GET fails `r`'s readback without marking the device disconnected; the reconnect reads it again |
 | `write-failed-keeps-screen` | all | fake | When a write fails (I/O error), Mute and Gain keep showing what the device has |

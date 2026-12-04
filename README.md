@@ -101,7 +101,7 @@ Factory Reset still needs `Enter` to confirm. Most terminals let you hold `Shift
 text while the mouse is captured.
 
 The TUI needs a terminal of at least 80×24. In a smaller one it shows the size it needs, and
-only `q` and `Ctrl+C` work (`Ctrl+C` alone while a name is being edited).
+only `q`, `Q` and `Ctrl+C` work (`Ctrl+C` alone while a name is being edited).
 
 ## Presets
 
@@ -208,9 +208,9 @@ on the device itself, not the OS capture volume level. Both can be set independe
 | Factory Reset (Info tab) | — | ✓ | — | ✓ | — | ✓ |
 | Firmware update check (header and Info tab) | — | ✓ | ✓ | ✓ | — | ✓ |
 
-Every model also has the level meter, the gain check, presets, an Info tab (serial number, device name,
-firmware version), `--demo`, and the command-line options under [Scripting](#scripting)
-(`--playback-mix` where the model has a Playback Level).
+Every model also has the level meter, the gain check, presets, an Info tab (serial number,
+firmware version, and device name except on the MV7), `--demo`, and the command-line options
+under [Scripting](#scripting) (`--playback-mix` where the model has a Playback Level).
 
 - On the MV6 Gen 2, Tone Mode at the top of the EQ tab picks the Tone slider (Simple) or the
   5-band EQ (Advanced), as in MOTIV.

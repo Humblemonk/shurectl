@@ -1330,7 +1330,7 @@ fn handle_key_too_small(app: &mut App, code: KeyCode, mods: KeyModifiers) {
     };
 }
 
-/// The keys that quit: `q` and Ctrl+C.
+/// The keys that quit: `q`, `Q` and Ctrl+C.
 fn is_quit_key(code: KeyCode, mods: KeyModifiers) -> bool {
     matches!(code, KeyCode::Char('q') | KeyCode::Char('Q')) || is_ctrl_c(code, mods)
 }
