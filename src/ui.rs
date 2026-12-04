@@ -1670,7 +1670,7 @@ fn draw_gain_check_card(f: &mut UiFrame, app: &App, check: &GainCheck, area: Rec
     let dim = Style::default().fg(C_DIM);
     let value = Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD);
     let dbfs = |x10: Option<i32>| match x10 {
-        Some(x10) => format!("{:.1} dBFS", f64::from(x10) / 10.0),
+        Some(x10) => format!("{} dBFS", format_dbfs(x10)),
         None => "---".to_string(),
     };
     let row = |label: &'static str, text: String, style: Style| {
@@ -1782,6 +1782,18 @@ const RULER_MARKS: &[(i32, &str)] = &[
     (0, "0"),
 ];
 
+/// Format a dBFS reading (in tenths of a dB) for the Level meter and Gain
+/// check: negative below full scale (`-12.5`), unsigned at full scale (`0.0`),
+/// and signed above full scale (`+1.5` on a float stream).
+fn format_dbfs(x10: i32) -> String {
+    let db = f64::from(x10) / 10.0;
+    if x10 > 0 {
+        format!("+{db:.1}")
+    } else {
+        format!("{db:.1}")
+    }
+}
+
 /// Return the colour for a dBFS reading using standard metering zones:
 /// green < -12, amber -12 to -3, red ≥ -3.
 fn meter_color(dbfs: f32) -> Color {
@@ -1884,7 +1896,7 @@ fn draw_meter(f: &mut UiFrame, app: &App, area: Rect) {
         let short_db = short_raw as f32 / 10.0;
         let floor = METER_FLOOR_DB;
         (
-            format!("{short_db:+.1} dBFS"),
+            format!("{} dBFS", format_dbfs(short_raw)),
             meter_color(short_db),
             ((short_db - floor) / (0.0 - floor)).clamp(0.0, 1.0) as f64,
         )
@@ -1925,7 +1937,7 @@ fn draw_meter(f: &mut UiFrame, app: &App, area: Rect) {
         ("  ---   ".to_string(), C_DIM)
     } else {
         let long_db = long_raw as f32 / 10.0;
-        (format!("{long_db:+.1}"), meter_color(long_db))
+        (format_dbfs(long_raw), meter_color(long_db))
     };
     let readout = Paragraph::new(Line::from(vec![
         Span::styled("pk ", Style::default().fg(C_DIM)),
@@ -5835,6 +5847,66 @@ mod tests {
             HpfFrequency::Off,
         );
         assert!(opts.iter().all(|(_, selected)| !*selected));
+    }
+
+    // ── format_dbfs ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn format_dbfs_omits_sign_at_zero_and_marks_positive_peaks() {
+        for (x10, expected) in [
+            (-600, "-60.0"),
+            (-125, "-12.5"),
+            (-1, "-0.1"),
+            (0, "0.0"),
+            (1, "+0.1"),
+            (15, "+1.5"),
+            (200, "+20.0"),
+        ] {
+            assert_eq!(format_dbfs(x10), expected, "{x10} tenths");
+        }
+    }
+
+    #[test]
+    fn meter_and_gain_check_format_zero_and_over_full_scale_dbfs_the_same() {
+        use crate::gain_check::{Advice, Outcome};
+
+        let now = std::time::Instant::now();
+        for (x10, expected, forbidden) in [(0, "0.0", Some("+0.0")), (15, "+1.5", None)] {
+            let mut app = App {
+                device_model: DeviceModel::Mvx2uGen2,
+                meter_clock: Some(now),
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.peak_window.lock().expect("peak_window").push(now, x10);
+            app.gain_check = Some(GainCheck::Done(Outcome {
+                loudest_x10: Some(x10),
+                advice: Advice::Change(120),
+                own_input: true,
+            }));
+
+            for (width, height) in [(120, 40), MIN_SIZE] {
+                let (text, _) = render_text(draw, &app, width, height);
+                assert!(
+                    text.contains(&format!("{expected} dBFS")),
+                    "{x10} at {width}x{height}: missing meter reading\n{text}"
+                );
+                assert!(
+                    text.contains(&format!("pk {expected}")),
+                    "{x10} at {width}x{height}: missing peak-hold reading\n{text}"
+                );
+                assert!(
+                    text.contains(&format!("Clipping at   {expected} dBFS")),
+                    "{x10} at {width}x{height}: missing gain-check reading\n{text}"
+                );
+                if let Some(bad) = forbidden {
+                    assert!(
+                        !text.contains(bad),
+                        "{x10} at {width}x{height}: unexpected {bad:?}\n{text}"
+                    );
+                }
+            }
+        }
     }
 
     // ── meter_color ───────────────────────────────────────────────────────────
