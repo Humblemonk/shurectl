@@ -101,7 +101,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 
 | Scenario | Models | Runs in | Checks that |
 | --- | --- | --- | --- |
-| `eq-gen1-enable-bands` | MVX2U | fake | The EQ switch sends EQ (Enabled/Bypass) and each band's On switch sends its EQ_BAND_n_ENABLE |
+| `eq-gen1-enable-bands` | MVX2U | fake | The EQ switch highlights and shows its toggle hint when focused, sends EQ (Enabled/Bypass), and each band's On switch sends its EQ_BAND_n_ENABLE |
 | `eq-band-step-clamp` | MVX2U, MV6 Gen 2 | fake | ←/→ on the band selector send nothing; band gain steps 2 dB, clamps at +6/−8 dB; `f` flattens all five bands |
 | `eq-band-step-gen2` | MVX2U Gen 2 | fake | The same on the Gen 2, which steps 0.5 dB |
 | `eq-tone-steps` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake | Tone steps 10% between 100% Dark and 100% Bright and sends TONE; `f` doesn't touch it |
