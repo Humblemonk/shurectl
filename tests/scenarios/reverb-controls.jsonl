@@ -16,5 +16,9 @@
 {"expect": {"focus": "ReverbIntensity", "status": "Reverb intensity → 51%", "set": {"feature": "REVERB_INTENSITY", "value": 51}}}
 {"key": "Right", "repeat": 60}
 {"expect": {"status": "Reverb intensity → 100%", "state": {"reverb_intensity": 100}}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"reverb_intensity": 100}}}
 {"key": "Left", "repeat": 100}
 {"expect": {"status": "Reverb intensity → 0%", "state": {"reverb_intensity": 0}}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "state": {"reverb_intensity": 0}}}

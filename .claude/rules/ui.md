@@ -74,7 +74,7 @@ status bar's full hint (it falls back to `[?] Help  [q] Quit`); the Info tab's C
 list; the header's S/N while the firmware update badge shows (the Info tab shows it, and it
 gives way first, so the badge never does); and text whose length the user sets, a saved
 preset's summary line and a long device name in the header. `every_screen_fits_the_min_size` checks the demo states with empty presets, and
-compares sets of words, so a word cut in one place passes if it shows elsewhere. Dynamics
+compares word counts so a word cut in one place still fails even if it shows elsewhere. Dynamics
 cards go through `draw_card_grid()`, which wraps them onto more rows rather than clip a title.
 
 **Shared across all models** unless the hardware makes it impossible (the rule, its intended

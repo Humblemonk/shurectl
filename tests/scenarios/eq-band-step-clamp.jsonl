@@ -13,7 +13,11 @@
 {"expect": {"status": "EQ Band 4 → +2.0 dB", "set": "EQ_BAND_4_GAIN", "state": {"eq_band_gains": [0, 0, 0, 20, 0]}}}
 {"key": "Right", "repeat": 5}
 {"expect": {"status": "EQ Band 4 → +6.0 dB", "state": {"eq_band_gains": [0, 0, 0, 60, 0]}}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"eq_band_gains": [0, 0, 0, 60, 0]}}}
 {"key": "Left", "repeat": 20}
 {"expect": {"status": "EQ Band 4 → -8.0 dB", "state": {"eq_band_gains": [0, 0, 0, -80, 0]}}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "state": {"eq_band_gains": [0, 0, 0, -80, 0]}}}
 {"key": "f"}
 {"expect": {"status": "EQ flattened.", "sets": ["EQ_BAND_1_GAIN", "EQ_BAND_2_GAIN", "EQ_BAND_3_GAIN", "EQ_BAND_4_GAIN", "EQ_BAND_5_GAIN"], "state": {"eq_band_gains": [0, 0, 0, 0, 0]}}}
