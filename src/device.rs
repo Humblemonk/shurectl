@@ -29,7 +29,8 @@
 //! # Sequence numbers
 //!
 //! Each binary packet carries an incrementing sequence number (0–255, wrapping).
-//! `ShureDevice::next_seq()` hands out one per packet built, CONFIRMs included.
+//! `ShureDevice::write_binary()` assigns one per packet and advances it only once
+//! the write succeeds, CONFIRMs included.
 //!
 //! # Transport
 //!
@@ -779,8 +780,14 @@ impl ShureDevice {
         }
     }
 
-    fn next_seq(&self) -> u8 {
-        self.seq.fetch_add(1, Ordering::Relaxed)
+    /// Build one binary packet with the current sequence byte, write it, and
+    /// advance the sequence byte only when the write succeeds. A failed write
+    /// sent nothing, so the next packet stays in sequence.
+    fn write_binary(&self, build: impl FnOnce(u8) -> Vec<u8>) -> Result<Vec<u8>> {
+        let packet = build(self.seq.load(Ordering::Relaxed));
+        self.write(&packet)?;
+        self.seq.fetch_add(1, Ordering::Relaxed);
+        Ok(packet)
     }
 
     fn write(&self, packet: &[u8]) -> Result<()> {
@@ -822,17 +829,11 @@ impl ShureDevice {
         }
     }
 
-    fn send_set(&self, set_packet: &[u8]) -> Result<()> {
+    fn send_set(&self, build_set: impl FnOnce(u8) -> Vec<u8>) -> Result<()> {
         self.ensure_binary_protocol()?;
-        let _exclusive = self.exclusive().inspect_err(|_| {
-            // Busy sent nothing: give back the sequence number `set_packet`
-            // took, so the next packet follows the last one sent. Whether a
-            // device minds a gap is unconfirmed; the fake refuses one.
-            self.seq.fetch_sub(1, Ordering::Relaxed);
-        })?;
-        self.write(set_packet)?;
-        let confirm = cmd_confirm(self.next_seq());
-        self.write(&confirm)?;
+        let _exclusive = self.exclusive()?;
+        self.write_binary(build_set)?;
+        self.write_binary(cmd_confirm)?;
         // Drain the acks sent after every CONFIRM so they don't offset
         // subsequent GET reads in get_state(). Every read is attempted even after
         // a timeout, so a late first ack is still caught by the second read.
@@ -998,18 +999,23 @@ impl ShureDevice {
     /// Send one GET and apply its reply to `readback`. A failed write or read is
     /// an error (the device is gone). A timeout or an unrecognised reply is
     /// recorded in `readback`, and fails it when the readback finishes.
-    fn query(&self, pkt: &[u8], readback: &mut Readback) -> Result<()> {
-        self.query_as(pkt, Need::Required, readback)
+    fn query(&self, build_get: impl FnOnce(u8) -> Vec<u8>, readback: &mut Readback) -> Result<()> {
+        self.query_as(build_get, Need::Required, readback)
     }
 
     /// [`Self::query`] for a GET that may go unanswered, as `need` says.
-    fn query_as(&self, pkt: &[u8], need: Need, readback: &mut Readback) -> Result<()> {
-        let reply = self.send_get_past_strays(pkt)?;
-        readback.apply(self.model, pkt, reply.as_ref(), need);
+    fn query_as(
+        &self,
+        build_get: impl FnOnce(u8) -> Vec<u8>,
+        need: Need,
+        readback: &mut Readback,
+    ) -> Result<()> {
+        let (pkt, reply) = self.send_get_past_strays(build_get)?;
+        readback.apply(self.model, &pkt, reply.as_ref(), need);
         Ok(())
     }
 
-    /// Send the binary GET `get` and read its answer, passing over reports that can't
+    /// Send the binary GET built by `build_get` and read its answer, passing over reports that can't
     /// be it: the late answer to a read that timed out, or a report MOTIV caused.
     /// Another shurectl's replies can't come in between: each exchange holds the lock
     /// file (`exclusive()`), and a readback drains its queue first. Taken as an
@@ -1024,34 +1030,37 @@ impl ShureDevice {
     /// but never cost a setting the CLI or the poll steps from (a level jump from a
     /// default). Whether every GET is answered at its own address is unconfirmed, so a
     /// general check needs captures first.
-    fn send_get_past_strays(&self, get: &[u8]) -> Result<Option<Reply>> {
+    fn send_get_past_strays(
+        &self,
+        build_get: impl FnOnce(u8) -> Vec<u8>,
+    ) -> Result<(Vec<u8>, Option<Reply>)> {
         self.ensure_binary_protocol()?;
         let _exclusive = self.exclusive()?;
-        self.write(get)?;
-        let live_get = protocol::is_live_get(get);
+        let get = self.write_binary(build_get)?;
+        let live_get = protocol::is_live_get(&get);
         for _ in 0..=STRAY_REPLIES_MAX {
             let Some(report) = self.read()? else {
-                return Ok(None);
+                return Ok((get, None));
             };
             let reply = parse_response(&report);
             let stray = match &reply {
                 Some(reply) => {
-                    !protocol::answers_at_its_address(get, reply)
+                    !protocol::answers_at_its_address(&get, reply)
                         && (live_get || protocol::is_live_reply(reply))
                 }
                 None => live_get,
             };
             if !stray {
-                return Ok(reply);
+                return Ok((get, reply));
             }
         }
-        Ok(None)
+        Ok((get, None))
     }
 
     /// Fetch all 5 EQ band gain values. Used by the MVX2U Gen 1 and Gen 2 and MV6 Gen 2 readback.
     fn fetch_eq_band_gains(&self, readback: &mut Readback) -> Result<()> {
         for band in 0..5 {
-            self.query(&cmd_get_eq_band_gain(self.next_seq(), band), readback)?;
+            self.query(|seq| cmd_get_eq_band_gain(seq, band), readback)?;
         }
         Ok(())
     }
@@ -1072,13 +1081,13 @@ impl ShureDevice {
             | DeviceModel::Mv7
             | DeviceModel::Mv7Plus => Need::Required,
         };
-        self.query_as(&cmd_get_mv7_playback_mix(self.next_seq()), need, readback)
+        self.query_as(cmd_get_mv7_playback_mix, need, readback)
     }
 
     /// Send each getter and apply its reply to `readback`.
     fn run_getters(&self, getters: &[fn(u8) -> Vec<u8>], readback: &mut Readback) -> Result<()> {
-        for getter in getters {
-            self.query(&getter(self.next_seq()), readback)?;
+        for &getter in getters {
+            self.query(getter, readback)?;
         }
         Ok(())
     }
@@ -1141,7 +1150,7 @@ impl ShureDevice {
             | DeviceModel::Mv7Plus => {
                 self.drain_input(&mut [0u8; PACKET_SIZE])?;
                 Ok(self
-                    .read_alone(&cmd_get_gain(self.next_seq()))?
+                    .read_alone(cmd_get_gain)?
                     .map(|state| state.gain_tenths)
                     .filter(|gain_tenths| self.usable_gain(*gain_tenths)))
             }
@@ -1201,7 +1210,7 @@ impl ShureDevice {
         self.run_getters(getters, readback)?;
 
         for band in 0..5 {
-            self.query(&cmd_get_eq_band_enable(self.next_seq(), band), readback)?;
+            self.query(|seq| cmd_get_eq_band_enable(seq, band), readback)?;
         }
         self.fetch_eq_band_gains(readback)
     }
@@ -1292,14 +1301,10 @@ impl ShureDevice {
         // the GET with an unrecognised reply (see cmd_get_mv6_mute_btn_disable()).
         // Do not guess the button state: it stays None.
         let skipped_before_mute_button = readback.skipped.len();
-        self.query_as(
-            &cmd_get_mv6_mute_btn_disable(self.next_seq()),
-            Need::Optional,
-            readback,
-        )?;
+        self.query_as(cmd_get_mv6_mute_btn_disable, Need::Optional, readback)?;
         let mute_button_note = (readback.skipped.len() > skipped_before_mute_button)
             .then_some(skipped_before_mute_button);
-        self.query(&cmd_get_mv6_mix(self.next_seq()), readback)?; // Mic Level (prefix=0x00)
+        self.query(cmd_get_mv6_mix, readback)?; // Mic Level (prefix=0x00)
         self.query_playback_mix(readback)?;
         let getters: &[fn(u8) -> Vec<u8>] = &[
             cmd_get_mv7_reverb_output,
@@ -1407,7 +1412,7 @@ impl ShureDevice {
             | DeviceModel::Mv7Plus => {
                 let _exclusive = self.exclusive()?;
                 self.drain_input(&mut [0u8; PACKET_SIZE])?;
-                self.read_alone(&binary(self.next_seq()))
+                self.read_alone(binary)
             }
         }
     }
@@ -1463,13 +1468,13 @@ impl ShureDevice {
 
     fn read_live_binary(&self, monitor_mix: fn(u8) -> Vec<u8>) -> Result<Live> {
         self.drain_input(&mut [0u8; PACKET_SIZE])?;
-        let read = |get: Vec<u8>| self.read_alone(&get);
-        let muted = read(cmd_get_mute(self.next_seq()))?.map(|s| s.muted);
-        let mode = read(cmd_get_mode(self.next_seq()))?.map(|s| s.mode);
-        let gain_tenths = read(cmd_get_gain(self.next_seq()))?.map(|s| s.gain_tenths);
-        let monitor_mix = read(monitor_mix(self.next_seq()))?.map(|s| s.monitor_mix);
+        let muted = self.read_alone(cmd_get_mute)?.map(|s| s.muted);
+        let mode = self.read_alone(cmd_get_mode)?.map(|s| s.mode);
+        let gain_tenths = self.read_alone(cmd_get_gain)?.map(|s| s.gain_tenths);
+        let monitor_mix = self.read_alone(monitor_mix)?.map(|s| s.monitor_mix);
         let playback_mix = if self.model.polls_playback_mix() {
-            read(cmd_get_mv7_playback_mix(self.next_seq()))?.map(|s| s.playback_mix)
+            self.read_alone(cmd_get_mv7_playback_mix)?
+                .map(|s| s.playback_mix)
         } else {
             None
         };
@@ -1487,10 +1492,11 @@ impl ShureDevice {
 
     /// One binary GET, its reply applied to a fresh state only if it answers
     /// at the address asked; another report (a late one) is ignored.
-    fn read_alone(&self, get: &[u8]) -> Result<Option<DeviceState>> {
+    fn read_alone(&self, build_get: impl FnOnce(u8) -> Vec<u8>) -> Result<Option<DeviceState>> {
         let mut state = DeviceState::default();
-        let applied = self.send_get_past_strays(get)?.is_some_and(|reply| {
-            protocol::answers_at_its_address(get, &reply) && apply_reply(&reply, &mut state)
+        let (get, reply) = self.send_get_past_strays(build_get)?;
+        let applied = reply.is_some_and(|reply| {
+            protocol::answers_at_its_address(&get, &reply) && apply_reply(&reply, &mut state)
         });
         Ok(applied.then_some(state))
     }
@@ -1535,7 +1541,8 @@ impl ShureDevice {
             | DeviceModel::Mv7Plus => {
                 let reply = self
                     .drain_input(&mut [0u8; PACKET_SIZE])
-                    .and_then(|()| self.send_get_past_strays(&cmd_get_serial(self.next_seq())));
+                    .and_then(|()| self.send_get_past_strays(cmd_get_serial))
+                    .map(|(_, reply)| reply);
                 // Another reply (another shurectl's) would apply to its own
                 // field and leave the serial unknown.
                 matches!(reply, Ok(Some(reply))
@@ -1557,7 +1564,8 @@ impl ShureDevice {
         let _exclusive = self.exclusive()?;
         let reply = self
             .drain_input(&mut [0u8; PACKET_SIZE])
-            .and_then(|()| self.send_get_past_strays(&cmd_get_device_name(self.next_seq())));
+            .and_then(|()| self.send_get_past_strays(cmd_get_device_name))
+            .map(|(_, reply)| reply);
         let Ok(Some(reply)) = reply else {
             return Ok(None);
         };
@@ -1572,7 +1580,7 @@ impl ShureDevice {
     /// Set manual gain in tenths of a dB, clamped and snapped to the model's grid.
     pub fn set_gain(&self, gain_tenths: u16) -> Result<()> {
         let clamped = self.model.snap_gain_tenths(gain_tenths);
-        let pkt = match self.model {
+        let build: fn(u8, u16) -> Vec<u8> = match self.model {
             DeviceModel::Mv7 => {
                 return self.send_text_set_checked(
                     &mv7_text::set_gain(clamped),
@@ -1580,19 +1588,19 @@ impl ShureDevice {
                     |state| state.gain_tenths == mv7_text::snap_gain(clamped),
                 );
             }
-            DeviceModel::Mv7Plus => cmd_set_mv7_gain(self.next_seq(), clamped),
+            DeviceModel::Mv7Plus => cmd_set_mv7_gain,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_gain(self.next_seq(), clamped),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_gain,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, clamped))
     }
 
     /// Switch between Auto Level and Manual. The MV7 stores mode, mic position
     /// and tone as one setting, so they are passed along; other models ignore them.
     pub fn set_mode(&self, auto: bool, position: MicPosition, tone: AutoTone) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, bool) -> Vec<u8> = match self.model {
             DeviceModel::Mv7 => {
                 let mode = if auto {
                     protocol::InputMode::Auto
@@ -1601,17 +1609,17 @@ impl ShureDevice {
                 };
                 return self.send_text_set(&mv7_text::set_dsp_mode(mode, position, tone));
             }
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_mode(self.next_seq(), auto),
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_mode,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_mode(self.next_seq(), auto),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_mode,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, auto))
     }
 
     pub fn set_mute(&self, muted: bool) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, bool) -> Vec<u8> = match self.model {
             DeviceModel::Mv7 => {
                 return self.send_text_set_checked(
                     &mv7_text::set_mute(muted),
@@ -1619,30 +1627,30 @@ impl ShureDevice {
                     |state| state.muted == muted,
                 );
             }
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_mute(self.next_seq(), muted),
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_mute,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_mute(self.next_seq(), muted),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_mute,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, muted))
     }
 
     pub fn set_hpf(&self, freq: &protocol::HpfFrequency) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, &protocol::HpfFrequency) -> Vec<u8> = match self.model {
             DeviceModel::Mv7 => {
                 return Err(anyhow!(
                     "HPF is not available on the {}",
                     self.model.display_name()
                 ));
             }
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_hpf(self.next_seq(), freq),
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_hpf,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_hpf(self.next_seq(), freq),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_hpf,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, freq))
     }
 
     // ── MVX2U-first SET commands (Auto Level, dynamics, EQ, lock) ───────────
@@ -1657,7 +1665,7 @@ impl ShureDevice {
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
             | DeviceModel::Mv7Plus => {
-                self.send_set(&protocol::cmd_set_auto_position(self.next_seq(), &position))
+                self.send_set(|seq| protocol::cmd_set_auto_position(seq, &position))
             }
         }
     }
@@ -1671,9 +1679,7 @@ impl ShureDevice {
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7Plus => {
-                self.send_set(&protocol::cmd_set_auto_tone(self.next_seq(), &tone))
-            }
+            | DeviceModel::Mv7Plus => self.send_set(|seq| protocol::cmd_set_auto_tone(seq, &tone)),
         }
     }
 
@@ -1683,56 +1689,47 @@ impl ShureDevice {
     }
 
     pub fn set_auto_gain(&self, gain: &protocol::AutoGain) -> Result<()> {
-        self.send_set(&protocol::cmd_set_auto_gain(self.next_seq(), gain))
+        self.send_set(|seq| protocol::cmd_set_auto_gain(seq, gain))
     }
 
     pub fn set_phantom(&self, enabled: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_phantom(self.next_seq(), enabled))
+        self.send_set(|seq| protocol::cmd_set_phantom(seq, enabled))
     }
 
     pub fn set_limiter(&self, enabled: bool) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, bool) -> Vec<u8> = match self.model {
             DeviceModel::Mv7 => return self.send_text_set(&mv7_text::set_limiter(enabled)),
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_limiter(self.next_seq(), enabled),
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_limiter,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_limiter(self.next_seq(), enabled),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_limiter,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, enabled))
     }
 
     pub fn set_compressor(&self, preset: &CompressorPreset) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, &CompressorPreset) -> Vec<u8> = match self.model {
             DeviceModel::Mv7 => return self.send_text_set(&mv7_text::set_compressor(*preset)),
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_compressor(self.next_seq(), preset),
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_compressor,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_compressor(self.next_seq(), preset),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_compressor,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, preset))
     }
 
     pub fn set_eq_enable(&self, enabled: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_eq_enable(self.next_seq(), enabled))
+        self.send_set(|seq| protocol::cmd_set_eq_enable(seq, enabled))
     }
 
     pub fn set_eq_band_enable(&self, band: usize, enabled: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_eq_band_enable(
-            self.next_seq(),
-            band,
-            enabled,
-        ))
+        self.send_set(|seq| protocol::cmd_set_eq_band_enable(seq, band, enabled))
     }
 
     pub fn set_eq_band_gain(&self, band: usize, gain_tenths: i16) -> Result<()> {
-        self.send_set(&protocol::cmd_set_eq_band_gain(
-            self.next_seq(),
-            band,
-            gain_tenths,
-            self.model,
-        ))
+        self.send_set(|seq| protocol::cmd_set_eq_band_gain(seq, band, gain_tenths, self.model))
     }
 
     pub fn set_lock(&self, locked: bool) -> Result<()> {
@@ -1742,81 +1739,78 @@ impl ShureDevice {
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7Plus => self.send_set(&cmd_set_lock(self.next_seq(), locked)),
+            | DeviceModel::Mv7Plus => self.send_set(|seq| cmd_set_lock(seq, locked)),
         }
     }
 
     // ── MV6-first and MV6 Gen 2 SET commands, device name, Monitor Mix ──────
 
     pub fn set_mv6_denoiser(&self, enabled: bool) -> Result<()> {
-        let pkt = match self.model {
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_denoiser(self.next_seq(), enabled),
+        let build: fn(u8, bool) -> Vec<u8> = match self.model {
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_denoiser,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7 => protocol::cmd_set_mv6_denoiser(self.next_seq(), enabled),
+            | DeviceModel::Mv7 => protocol::cmd_set_mv6_denoiser,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, enabled))
     }
 
     pub fn set_adaptation_rate(&self, fast: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_adaptation_rate(self.next_seq(), fast))
+        self.send_set(|seq| protocol::cmd_set_adaptation_rate(seq, fast))
     }
 
     pub fn set_mic_preset(&self, preset: protocol::MicPreset) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mic_preset(self.next_seq(), preset))
+        self.send_set(|seq| protocol::cmd_set_mic_preset(seq, preset))
     }
 
     pub fn set_tone_mode(&self, advanced: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_tone_mode(self.next_seq(), advanced))
+        self.send_set(|seq| protocol::cmd_set_tone_mode(seq, advanced))
     }
 
     pub fn set_denoiser_level(&self, level: u8) -> Result<()> {
-        self.send_set(&protocol::cmd_set_denoiser_level(self.next_seq(), level))
+        self.send_set(|seq| protocol::cmd_set_denoiser_level(seq, level))
     }
 
     pub fn set_mv6_popper_stopper(&self, enabled: bool) -> Result<()> {
-        let pkt = match self.model {
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_popper_stopper(self.next_seq(), enabled),
+        let build: fn(u8, bool) -> Vec<u8> = match self.model {
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_popper_stopper,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7 => protocol::cmd_set_mv6_popper_stopper(self.next_seq(), enabled),
+            | DeviceModel::Mv7 => protocol::cmd_set_mv6_popper_stopper,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, enabled))
     }
 
     /// Disable or enable the physical mute button. The MV6, MV6 Gen 2 and MV7+ share
     /// identical framing here.
     pub fn set_mv6_mute_btn_disable(&self, disabled: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv6_mute_btn_disable(
-            self.next_seq(),
-            disabled,
-        ))
+        self.send_set(|seq| protocol::cmd_set_mv6_mute_btn_disable(seq, disabled))
     }
 
     pub fn set_mv6_tone(&self, tone: i8) -> Result<()> {
-        let pkt = match self.model {
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_tone(self.next_seq(), tone),
+        let build: fn(u8, i8) -> Vec<u8> = match self.model {
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_tone,
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7 => protocol::cmd_set_mv6_tone(self.next_seq(), tone),
+            | DeviceModel::Mv7 => protocol::cmd_set_mv6_tone,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, tone))
     }
 
     /// Set the user-set device name. The MV7 has none.
     pub fn set_device_name(&self, name: &str) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, &str) -> Vec<u8> = match self.model {
             DeviceModel::Mvx2u
             | DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2 => protocol::cmd_set_device_name(self.next_seq(), name),
-            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_device_name(self.next_seq(), name),
+            | DeviceModel::Mv6Gen2 => protocol::cmd_set_device_name,
+            DeviceModel::Mv7Plus => protocol::cmd_set_mv7_device_name,
             DeviceModel::Mv7 => {
                 return Err(anyhow!(
                     "Renaming is not available on the {}",
@@ -1824,16 +1818,16 @@ impl ShureDevice {
                 ));
             }
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, name))
     }
 
     pub fn set_mv6_gain_lock(&self, locked: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv6_gain_lock(self.next_seq(), locked))
+        self.send_set(|seq| protocol::cmd_set_mv6_gain_lock(seq, locked))
     }
 
     /// Set the Mic Level, or the mic ↔ playback balance on the MVX2U Gen 1 and MV7.
     pub fn set_monitor_mix(&self, mix: u8) -> Result<()> {
-        let pkt = match self.model {
+        let build: fn(u8, u8) -> Vec<u8> = match self.model {
             // 1% and 2% encode as 0%, so a step onto that floor changes
             // nothing. The MV7 answers [Failed] to an unchanged Monitor Mix
             // (noted as seen in 2.12.0, 2026-10-15, no capture recorded; see
@@ -1848,13 +1842,13 @@ impl ShureDevice {
                 );
             }
             // The Gen 1 balance is prefix 0x01 with the standard header.
-            DeviceModel::Mvx2u => protocol::cmd_set_mix(self.next_seq(), mix),
+            DeviceModel::Mvx2u => protocol::cmd_set_mix,
             DeviceModel::Mvx2uGen2
             | DeviceModel::Mv6
             | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7Plus => protocol::cmd_set_mv6_mix(self.next_seq(), mix),
+            | DeviceModel::Mv7Plus => protocol::cmd_set_mv6_mix,
         };
-        self.send_set(&pkt)
+        self.send_set(|seq| build(seq, mix))
     }
 
     // ── MV7 exclusive SET commands ────────────────────────────────────────────
@@ -1892,97 +1886,63 @@ impl ShureDevice {
     // ── MV7+ exclusive SET commands ───────────────────────────────────────────
 
     pub fn set_mv7_playback_mix(&self, mix: u8) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv7_playback_mix(self.next_seq(), mix))
+        self.send_set(|seq| protocol::cmd_set_mv7_playback_mix(seq, mix))
     }
 
     pub fn set_mv7_reverb_output(&self, enabled: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv7_reverb_output(
-            self.next_seq(),
-            enabled,
-        ))
+        self.send_set(|seq| protocol::cmd_set_mv7_reverb_output(seq, enabled))
     }
 
     pub fn set_mv7_reverb_monitor(&self, enabled: bool) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv7_reverb_monitor(
-            self.next_seq(),
-            enabled,
-        ))
+        self.send_set(|seq| protocol::cmd_set_mv7_reverb_monitor(seq, enabled))
     }
 
     pub fn set_mv7_reverb_type(&self, rtype: &protocol::ReverbType) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv7_reverb_type(self.next_seq(), rtype))
+        self.send_set(|seq| protocol::cmd_set_mv7_reverb_type(seq, rtype))
     }
 
     pub fn set_mv7_reverb_intensity(&self, intensity: u8) -> Result<()> {
-        self.send_set(&protocol::cmd_set_mv7_reverb_intensity(
-            self.next_seq(),
-            intensity,
-        ))
+        self.send_set(|seq| protocol::cmd_set_mv7_reverb_intensity(seq, intensity))
     }
 
     pub fn set_mv7_led_behavior(&self, behavior: protocol::LedBehavior) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_behavior(self.next_seq(), behavior))
+        self.send_set(|seq| cmd_set_mv7_led_behavior(seq, behavior))
     }
 
     pub fn set_mv7_led_brightness(&self, brightness: protocol::LedBrightness) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_brightness(self.next_seq(), brightness))
+        self.send_set(|seq| cmd_set_mv7_led_brightness(seq, brightness))
     }
 
     pub fn set_mv7_led_live_theme(&self, theme: protocol::LedLiveTheme) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_live_theme(self.next_seq(), theme))
+        self.send_set(|seq| cmd_set_mv7_led_live_theme(seq, theme))
     }
 
     pub fn set_mv7_led_solid_theme(&self, theme: protocol::LedSolidTheme) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_solid_theme(self.next_seq(), theme))
+        self.send_set(|seq| cmd_set_mv7_led_solid_theme(seq, theme))
     }
 
     pub fn set_mv7_led_pulsing_theme(&self, theme: protocol::LedPulsingTheme) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_pulsing_theme(self.next_seq(), theme))
+        self.send_set(|seq| cmd_set_mv7_led_pulsing_theme(seq, theme))
     }
 
     pub fn set_mv7_led_solid_color(&self, rgb: [u8; 3]) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_solid_color(
-            self.next_seq(),
-            rgb[0],
-            rgb[1],
-            rgb[2],
-        ))
+        self.send_set(|seq| cmd_set_mv7_led_solid_color(seq, rgb[0], rgb[1], rgb[2]))
     }
 
     pub fn set_mv7_led_pulsing_color(&self, rgb: [u8; 3]) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_pulsing_color(
-            self.next_seq(),
-            rgb[0],
-            rgb[1],
-            rgb[2],
-        ))
+        self.send_set(|seq| cmd_set_mv7_led_pulsing_color(seq, rgb[0], rgb[1], rgb[2]))
     }
 
     pub fn set_mv7_led_live_edge(&self, rgb: [u8; 3]) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_live_edge(
-            self.next_seq(),
-            rgb[0],
-            rgb[1],
-            rgb[2],
-        ))
+        self.send_set(|seq| cmd_set_mv7_led_live_edge(seq, rgb[0], rgb[1], rgb[2]))
     }
 
     pub fn set_mv7_led_live_middle(&self, rgb: [u8; 3]) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_live_middle(
-            self.next_seq(),
-            rgb[0],
-            rgb[1],
-            rgb[2],
-        ))
+        self.send_set(|seq| cmd_set_mv7_led_live_middle(seq, rgb[0], rgb[1], rgb[2]))
     }
 
     pub fn set_mv7_led_live_interior(&self, rgb: [u8; 3]) -> Result<()> {
-        self.send_set(&cmd_set_mv7_led_live_interior(
-            self.next_seq(),
-            rgb[0],
-            rgb[1],
-            rgb[2],
-        ))
+        self.send_set(|seq| cmd_set_mv7_led_live_interior(seq, rgb[0], rgb[1], rgb[2]))
     }
 
     /// Send a factory reset to the MV7+, MV6 Gen 2 or MVX2U Gen 2.
@@ -1997,7 +1957,7 @@ impl ShureDevice {
             // MOTIV's Reset to defaults).
             DeviceModel::Mv7Plus | DeviceModel::Mv6Gen2 | DeviceModel::Mvx2uGen2 => {
                 let _exclusive = self.exclusive()?;
-                self.write(&cmd_factory_reset(self.next_seq()))
+                self.write_binary(cmd_factory_reset).map(|_| ())
             }
             DeviceModel::Mvx2u | DeviceModel::Mv6 | DeviceModel::Mv7 => Err(anyhow!(
                 "Factory reset is not available on the {}",
@@ -2460,5 +2420,209 @@ mod tests {
             protocol::describe_get(DeviceModel::Mv6Gen2, &cmd_get_auto_gain(0)),
             "Target Level at feature 0x01 0x87 (prefix 0x00)"
         );
+    }
+
+    /// A transport wrapper that injects one write failure (`Err` or `Ok(0)`)
+    /// after `succeed_before_fail` writes pass through to the inner transport.
+    struct FailNthWrite {
+        inner: Box<dyn HidTransport>,
+        remaining_ok: std::cell::Cell<Option<usize>>,
+        zero_bytes: bool,
+    }
+
+    impl HidTransport for FailNthWrite {
+        fn write(&self, packet: &[u8]) -> Result<usize> {
+            match self.remaining_ok.get() {
+                Some(0) => {
+                    self.remaining_ok.set(None);
+                    if self.zero_bytes {
+                        Ok(0)
+                    } else {
+                        Err(anyhow!("injected write failure"))
+                    }
+                }
+                Some(n) => {
+                    self.remaining_ok.set(Some(n - 1));
+                    self.inner.write(packet)
+                }
+                None => self.inner.write(packet),
+            }
+        }
+
+        fn read_timeout(&self, buf: &mut [u8], timeout_ms: i32) -> Result<usize> {
+            self.inner.read_timeout(buf, timeout_ms)
+        }
+
+        fn serial_number(&self) -> Option<String> {
+            self.inner.serial_number()
+        }
+
+        fn product(&self) -> Option<String> {
+            self.inner.product()
+        }
+
+        fn is_present(&self, model: DeviceModel, serial: &str) -> Result<bool> {
+            self.inner.is_present(model, serial)
+        }
+
+        fn reopen(&self, model: DeviceModel, serial: &str) -> Result<Box<dyn HidTransport>> {
+            self.inner.reopen(model, serial)
+        }
+
+        fn lock_file(&self) -> Option<File> {
+            self.inner.lock_file()
+        }
+
+        fn lock_waits(&self) -> (Duration, Duration) {
+            self.inner.lock_waits()
+        }
+    }
+
+    fn assert_no_refused_packets(fake: &crate::fake_hid::FakeDevice, context: &str) {
+        use crate::fake_hid::PacketKind;
+        let refused: Vec<_> = fake
+            .log_since(0)
+            .into_iter()
+            .filter_map(|packet| match packet.kind {
+                PacketKind::Refused { reason } => Some(reason),
+                _ => None,
+            })
+            .collect();
+        assert!(refused.is_empty(), "{context}: refused packets {refused:?}");
+    }
+
+    /// A failed HID write or Busy lock leaves the binary sequence number
+    /// unchanged so retries and refreshes stay in sequence on the same handle.
+    #[test]
+    fn failed_writes_keep_the_sequence_number() {
+        use crate::fake_hid::FakeDevice;
+
+        let binary_models = [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7Plus,
+        ];
+        for model in binary_models {
+            let fake = FakeDevice::new(model);
+            let device = fake.open();
+            device.get_state().expect("initial readback");
+            let seq_before = device.seq.load(Ordering::Relaxed);
+
+            // Failed SET write must not advance seq; retrying Mute and
+            // refreshing on the same handle must succeed with zero refusals.
+            fake.faults_mut(|f| f.fail_io = true);
+            let err = device.set_mute(true).expect_err("failed mute");
+            assert!(err.downcast_ref::<Disconnected>().is_some(), "{err}");
+            assert_eq!(device.seq.load(Ordering::Relaxed), seq_before);
+            fake.faults_mut(|f| f.fail_io = false);
+
+            device.set_mute(true).expect("retry mute");
+            let readback = device.get_state().expect("refresh after retry");
+            assert!(readback.state.muted, "{model:?}: mute did not land");
+
+            // Busy lock on SET or GET leaves seq untouched.
+            let seq_before_busy = device.seq.load(Ordering::Relaxed);
+            fake.hold_elsewhere(true).expect("hold lock");
+            assert!(
+                device
+                    .set_mute(false)
+                    .expect_err("busy set")
+                    .downcast_ref::<Busy>()
+                    .is_some()
+            );
+            assert!(
+                device
+                    .read_mute()
+                    .expect_err("busy get")
+                    .downcast_ref::<Busy>()
+                    .is_some()
+            );
+            assert_eq!(device.seq.load(Ordering::Relaxed), seq_before_busy);
+            fake.hold_elsewhere(false).expect("release lock");
+
+            // Failed or busy factory_reset() leaves seq untouched on models with it.
+            match model {
+                DeviceModel::Mv7Plus | DeviceModel::Mv6Gen2 | DeviceModel::Mvx2uGen2 => {
+                    let seq_before_reset = device.seq.load(Ordering::Relaxed);
+                    fake.hold_elsewhere(true).expect("hold lock");
+                    assert!(
+                        device
+                            .factory_reset()
+                            .expect_err("busy reset")
+                            .downcast_ref::<Busy>()
+                            .is_some()
+                    );
+                    fake.hold_elsewhere(false).expect("release lock");
+                    fake.faults_mut(|f| f.fail_io = true);
+                    assert!(
+                        device
+                            .factory_reset()
+                            .expect_err("failed reset")
+                            .downcast_ref::<Disconnected>()
+                            .is_some()
+                    );
+                    assert_eq!(device.seq.load(Ordering::Relaxed), seq_before_reset);
+                    fake.faults_mut(|f| f.fail_io = false);
+                }
+                DeviceModel::Mvx2u | DeviceModel::Mv6 | DeviceModel::Mv7 => {}
+            }
+
+            device.get_state().expect("final readback");
+            assert_no_refused_packets(&fake, &format!("{model:?}"));
+        }
+    }
+
+    /// A failed CONFIRM after a written SET, a 0-byte GET write, and wrapping
+    /// at 255→0 all keep the sequence number aligned with what was written.
+    #[test]
+    fn failed_confirm_zero_write_and_wrap_keep_sequence_aligned() {
+        use crate::fake_hid::FakeDevice;
+
+        // 1. SET succeeds (write 0), CONFIRM fails (write 1): seq advances once.
+        let fake = FakeDevice::new(DeviceModel::Mvx2uGen2);
+        let device = ShureDevice::with_transport(
+            DeviceModel::Mvx2uGen2,
+            Box::new(FailNthWrite {
+                inner: fake.open().transport,
+                remaining_ok: std::cell::Cell::new(Some(1)),
+                zero_bytes: false,
+            }),
+        );
+        device.set_mute(true).expect_err("confirm failed");
+        assert_eq!(device.seq.load(Ordering::Relaxed), 1);
+        device.get_state().expect("readback after failed confirm");
+        assert_no_refused_packets(&fake, "failed confirm");
+
+        // 2. GET write returns 0 bytes: seq does not advance.
+        let fake = FakeDevice::new(DeviceModel::Mvx2u);
+        let device = ShureDevice::with_transport(
+            DeviceModel::Mvx2u,
+            Box::new(FailNthWrite {
+                inner: fake.open().transport,
+                remaining_ok: std::cell::Cell::new(Some(1)),
+                zero_bytes: true,
+            }),
+        );
+        assert_eq!(device.read_mute().expect("first read"), Some(false));
+        assert_eq!(device.seq.load(Ordering::Relaxed), 1);
+        device.read_mute().expect_err("zero-byte write");
+        assert_eq!(device.seq.load(Ordering::Relaxed), 1);
+        assert_eq!(device.read_mute().expect("retry read"), Some(false));
+        assert_no_refused_packets(&fake, "zero-byte get write");
+
+        // 3. Wrapping at 255 → 0 stays aligned across a failed write.
+        let fake = FakeDevice::new(DeviceModel::Mv6);
+        let device = fake.open();
+        device.seq.store(255, Ordering::Relaxed);
+        fake.faults_mut(|f| f.fail_io = true);
+        device.set_mute(true).expect_err("failed at 255");
+        assert_eq!(device.seq.load(Ordering::Relaxed), 255);
+        fake.faults_mut(|f| f.fail_io = false);
+        device.set_mute(true).expect("mute at 255 + confirm at 0");
+        assert_eq!(device.seq.load(Ordering::Relaxed), 1);
+        assert!(device.get_state().expect("readback after wrap").state.muted);
+        assert_no_refused_packets(&fake, "wrap 255->0");
     }
 }

@@ -25,9 +25,9 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
   (Edge, Middle, Interior)
 - Mouse: click targets on the EQ, Reverb, LED, Presets and Info tabs and in Auto; a second
   click on a toggle fires it; preset Save and Delete arming by click; resize while editing a name
-- Connection: recovery from an I/O failure with `r`; poll timing (no disconnect before the
-  first poll); `r` in demo mode; the never-read screens after a first readback that fails
-  (the harness's startup readback can't fail yet; unit tests in `main.rs` cover them)
+- Connection: poll timing (no disconnect before the first poll); `r` in demo mode; the
+  never-read screens after a first readback that fails (the harness's startup readback can't
+  fail yet; unit tests in `main.rs` cover them)
 - Presets: an empty slot; name length limit; `s` and `d` on the name row; loading while
   disconnected. (Which SETs each load sends, in what order, is `preset_loads_match_golden`
   in `main.rs`.)
@@ -160,6 +160,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `readback-order` | MVX2U Gen 2, MV7+ | fake | A dropped ack doesn't shift the replies of a later `r` |
 | `refused-command-stays-connected` | all | fake | A refused GET fails `r`'s readback without marking the device disconnected; the reconnect reads it again |
 | `write-failed-keeps-screen` | all | fake | When a write fails (I/O error), Mute and Gain keep showing what the device has |
+| `io-failure-recovery` | all | fake | After a transient I/O failure on Mute, retrying Mute while disconnected lands on the device without losing sequence alignment, and `r` refreshes cleanly on the existing handle |
 | `mv7-rejected-write-keeps-screen` | MV7 | fake | A Mode, Mute or Gain change the MV7 rejects is undone on screen, and the mic stays connected |
 | `readback-failed-reconnect-refuses-writes` | all | fake | If a reconnect can't read the device, writes other than mute are refused and the screen kept until `r` succeeds; mute still goes through and follows the mic, and the status keeps saying the settings aren't read |
 | `mv7-unconfirmed-mute-shows-off` | mv7 | fake | A mute the MV7 neither confirms nor lets be read back shows as OFF with the state called unknown, never as Muted over a live mic |

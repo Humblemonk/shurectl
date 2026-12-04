@@ -1,0 +1,17 @@
+{"scenario": "io-failure-recovery", "models": "all", "modes": ["fake"]}
+{"key": "Down"}
+{"expect": {"focus": "Mute", "state": {"muted": false}}}
+{"device": {"fail_io": true}}
+{"key": "Enter"}
+{"expect": {"connected": false, "status_is_error": true, "state": {"muted": false}}}
+{"device": {"fail_io": false}}
+{"key": "Enter"}
+{"expect": {"status": "Mute → ON", "state": {"muted": true}}}
+{"key": "r"}
+{"expect": {"connected": true, "status": "State refreshed from device.", "status_is_error": false, "state": {"muted": true}}}
+{"device": {"fail_io": true}}
+{"key": "Enter"}
+{"expect": {"connected": false, "status_is_error": true, "state": {"muted": false}}}
+{"device": {"fail_io": false}}
+{"key": "r"}
+{"expect": {"connected": true, "status": "State refreshed from device.", "status_is_error": false, "state": {"muted": true}}}

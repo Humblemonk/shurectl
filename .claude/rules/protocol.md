@@ -93,7 +93,8 @@ CRC-16/ANSI covers 0x11 up to the CRC
   `debug_assert!` it, so the tests (debug builds) panic on one that doesn't. `reopen()`
   asserts it runs under none. The fake locks a temp file of its own, with waits of
   milliseconds, and its `busy` fault (`FakeDevice::hold_elsewhere()`) holds it as another
-  shurectl would. A busy SET gives back the sequence number its packet took. Unconfirmed
+  shurectl would. Binary writes advance the sequence number only once `write()` succeeds, so
+  a busy or failed write leaves it unchanged. Unconfirmed
   whether macOS and Windows share reports
 - **Live poll per model** (the design is under Live poll in `AGENTS.md`): each value is one
   GET, kept only when `answers_at_its_address()`, or one text line on the MV7. The binary
