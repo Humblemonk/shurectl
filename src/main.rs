@@ -4755,6 +4755,7 @@ mod tests {
     #[test]
     fn mv7_plus_partial_preset_writes_only_saved_reverb_and_led_fields() {
         let model = DeviceModel::Mv7Plus;
+        let pulsing_custom = format!("{:02x}", protocol::LedPulsingTheme::Custom.as_byte());
         let cases = [
             ("reverb_on_output = false", "REVERB_OUTPUT", None),
             ("reverb_monitoring = false", "REVERB_MONITOR", None),
@@ -4768,8 +4769,8 @@ mod tests {
             (
                 "led_pulsing_theme = \"custom\"",
                 "LED_PULSING_THEME",
-                // Write-only on the MV7+, so the fake logs the raw value byte.
-                Some("01"),
+                // Write-only on the MV7+, so the fake logs the hex value byte.
+                Some(pulsing_custom.as_str()),
             ),
             ("led_solid_rgb = [11, 22, 33]", "LED_SOLID_COLOR", None),
             ("led_pulsing_rgb = [44, 55, 66]", "LED_PULSING_COLOR", None),
