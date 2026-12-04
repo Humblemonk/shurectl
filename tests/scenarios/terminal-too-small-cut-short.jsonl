@@ -1,0 +1,29 @@
+{"scenario": "terminal-too-small-cut-short", "models": "all", "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"key": "Enter"}
+{"expect": {"editing": true}}
+{"device": "unplug"}
+{"tick": 2000}
+{"device": "replug"}
+{"tick": 2000}
+{"device": {"refuse": 100}}
+{"tick": 2000}
+{"expect": {"editing": false, "status_is_error": true, "status": "Press Esc, then r to retry"}}
+{"key": "q"}
+{"expect": {"quit": false, "status": "keys are ignored. Press Esc."}}
+{"resize": [79, 24]}
+{"key": "q"}
+{"expect": {"fits": false, "quit": false}}
+{"key": "Q"}
+{"expect": {"quit": false}}
+{"key": "Esc"}
+{"expect": {"quit": false}}
+{"resize": [80, 24]}
+{"key": "q"}
+{"expect": {"fits": true, "quit": false, "status": "keys are ignored. Press Esc."}}
+{"key": "Esc"}
+{"expect": {"status": "Keys work again."}}
+{"resize": [79, 24]}
+{"key": "q"}
+{"expect": {"fits": false, "quit": true}}

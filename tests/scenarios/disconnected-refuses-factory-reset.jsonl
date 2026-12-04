@@ -7,3 +7,18 @@
 {"expect": {"connected": false}}
 {"key": "Enter"}
 {"expect": {"confirming_factory_reset": false, "status": "Nothing sent: ", "no_packets": true}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "status": "Reconnected to"}}
+{"key": "Enter"}
+{"expect": {"confirming_factory_reset": true, "status_is_error": true, "no_packets": true}}
+{"device": "unplug"}
+{"tick": 1100}
+{"expect": {"connected": false, "confirming_factory_reset": false, "screen_not_contains": "Press Enter to confirm"}}
+{"device": "replug"}
+{"tick": 2100}
+{"tick": 2100}
+{"expect": {"connected": true, "confirming_factory_reset": false, "status": "Reconnected to"}}
+{"key": "Enter"}
+{"expect": {"confirming_factory_reset": true, "status_is_error": true, "no_packets": true}}

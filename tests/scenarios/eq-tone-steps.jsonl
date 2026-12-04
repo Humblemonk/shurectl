@@ -12,5 +12,7 @@
 {"expect": {"status": "Tone → 20% Dark"}}
 {"key": "Right", "repeat": 15}
 {"expect": {"status": "Tone → 100% Bright"}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "status": "Tone → 100% Bright"}}
 {"key": "f"}
 {"expect": {"no_packets": true, "status": "Tone → 100% Bright"}}

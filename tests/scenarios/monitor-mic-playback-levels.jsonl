@@ -9,3 +9,5 @@
 {"expect": {"status": "Playback Level → 25%", "set": {"feature": "PLAYBACK_LEVEL", "value": 25}, "state": {"playback_mix": 25, "monitor_mix": 1}}}
 {"key": "Left", "repeat": 30}
 {"expect": {"status": "Playback Level → 0%", "state": {"playback_mix": 0}}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "state": {"playback_mix": 0}}}
