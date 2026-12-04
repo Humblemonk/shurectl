@@ -1364,7 +1364,7 @@ mod tests {
                 r#"{"tick": 600}"#,
                 r#"{"meter": 1e20}"#,
                 r#"{"tick": 9400}"#,
-                r#"{"expect": {"screen_contains": ["Clipping at   20.0 dBFS", "Try Gain      0 dB"]}}"#,
+                r#"{"expect": {"screen_contains": ["Clipping at   +20.0 dBFS", "Try Gain      0 dB"]}}"#,
             ],
         );
         assert_ok(&replies);
