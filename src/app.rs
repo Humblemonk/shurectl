@@ -1397,181 +1397,169 @@ impl App {
     }
 
     // ── Value adjustment helpers ──────────────────────────────────────────────
-    /// Increment the focused parameter by `delta` (usually ±1).
+    /// Increment the focused parameter by `delta` (usually ±1). Returns `None`
+    /// when the control isn't adjustable, or when it is already at its
+    /// floor/ceiling while connected with read settings (while unread or
+    /// disconnected, the action is still returned so `handle_key()` refuses it
+    /// with a reason).
     pub fn adjust_focused(&mut self, delta: i32) -> Option<DeviceAction> {
         if self.shows_no_controls() {
             return None;
         }
+        // Only skip a clamped no-op while the settings are read and the device
+        // is connected; otherwise return the action so `handle_key()` refuses
+        // it with the unread or disconnected status.
+        let emit_clamped = self.state_unread || self.shown_disconnected();
+        let step_u8 = |value: &mut u8, delta: i32, min: u8, max: u8| -> Option<u8> {
+            let next = i32::from(*value)
+                .saturating_add(delta)
+                .clamp(i32::from(min), i32::from(max)) as u8;
+            (next != *value || emit_clamped).then(|| {
+                *value = next;
+                next
+            })
+        };
+        let step_rgb =
+            |rgb: &mut [u8; 3], channel: usize, delta: i32, action: fn([u8; 3]) -> DeviceAction| {
+                step_u8(&mut rgb[channel], delta, 0, 255).map(|_| action(*rgb))
+            };
         match self.focus {
             Focus::Gain => {
                 if self.gain_locked() {
                     return None;
                 }
                 let step = i32::from(self.device_model.gain_step_tenths());
-                let moved = (i32::from(self.device_state.gain_tenths) + delta * step).max(0);
+                let moved = i32::from(self.device_state.gain_tenths)
+                    .saturating_add(delta.saturating_mul(step))
+                    .max(0);
                 // Land on the step grid even if the device reported an off-grid value.
-                self.device_state.gain_tenths = self
+                let next = self
                     .device_model
                     .snap_gain_tenths(u16::try_from(moved).unwrap_or(u16::MAX));
-                Some(DeviceAction::SetGain(self.device_state.gain_tenths))
+                (next != self.device_state.gain_tenths || emit_clamped).then(|| {
+                    self.device_state.gain_tenths = next;
+                    DeviceAction::SetGain(next)
+                })
             }
-            Focus::MonitorMix => {
-                let m = &mut self.device_state.monitor_mix;
-                if delta > 0 {
-                    *m = (*m + 1).min(100);
-                } else {
-                    *m = m.saturating_sub(1);
-                }
-                Some(DeviceAction::SetMonitorMix(self.device_state.monitor_mix))
-            }
+            Focus::MonitorMix => step_u8(&mut self.device_state.monitor_mix, delta, 0, 100)
+                .map(DeviceAction::SetMonitorMix),
             Focus::PlaybackMix => {
                 // Unread, it holds a default: a step would write from that.
                 if self.playback_unread() {
                     self.report_unavailable_playback();
                     return None;
                 }
-                let m = &mut self.device_state.playback_mix;
-                if delta > 0 {
-                    *m = (*m + 1).min(100);
-                } else {
-                    *m = m.saturating_sub(1);
-                }
-                Some(DeviceAction::SetMv7PlaybackMix(
-                    self.device_state.playback_mix,
-                ))
+                step_u8(&mut self.device_state.playback_mix, delta, 0, 100)
+                    .map(DeviceAction::SetMv7PlaybackMix)
             }
             Focus::ReverbIntensity => {
-                let i = &mut self.device_state.reverb_intensity;
-                if delta > 0 {
-                    *i = (*i + 1).min(100);
-                } else {
-                    *i = i.saturating_sub(1);
-                }
-                Some(DeviceAction::SetMv7ReverbIntensity(
-                    self.device_state.reverb_intensity,
-                ))
+                step_u8(&mut self.device_state.reverb_intensity, delta, 0, 100)
+                    .map(DeviceAction::SetMv7ReverbIntensity)
             }
             // Enter toggles the Denoiser; ←/→ sets its level where it has one.
             Focus::Denoiser if self.device_model.has_denoiser_level() => {
-                let level = i32::from(self.device_state.denoiser_level) + delta;
-                self.device_state.denoiser_level = level.clamp(1, 100) as u8;
-                Some(DeviceAction::SetDenoiserLevel(
-                    self.device_state.denoiser_level,
-                ))
+                step_u8(&mut self.device_state.denoiser_level, delta, 1, 100)
+                    .map(DeviceAction::SetDenoiserLevel)
             }
             Focus::Tone => {
-                let t = &mut self.device_state.tone;
-                *t = ((*t as i32) + delta).clamp(-10, 10) as i8;
-                Some(DeviceAction::SetMv6Tone(self.device_state.tone))
+                let next = i32::from(self.device_state.tone)
+                    .saturating_add(delta)
+                    .clamp(-10, 10) as i8;
+                (next != self.device_state.tone || emit_clamped).then(|| {
+                    self.device_state.tone = next;
+                    DeviceAction::SetMv6Tone(next)
+                })
             }
-            Focus::LedSolidR => {
-                self.device_state.led_solid_rgb[0] =
-                    ((self.device_state.led_solid_rgb[0] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedSolidRgb(
-                    self.device_state.led_solid_rgb,
-                ))
-            }
-            Focus::LedSolidG => {
-                self.device_state.led_solid_rgb[1] =
-                    ((self.device_state.led_solid_rgb[1] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedSolidRgb(
-                    self.device_state.led_solid_rgb,
-                ))
-            }
-            Focus::LedSolidB => {
-                self.device_state.led_solid_rgb[2] =
-                    ((self.device_state.led_solid_rgb[2] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedSolidRgb(
-                    self.device_state.led_solid_rgb,
-                ))
-            }
-            Focus::LedPulsingR => {
-                self.device_state.led_pulsing_rgb[0] =
-                    ((self.device_state.led_pulsing_rgb[0] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedPulsingRgb(
-                    self.device_state.led_pulsing_rgb,
-                ))
-            }
-            Focus::LedPulsingG => {
-                self.device_state.led_pulsing_rgb[1] =
-                    ((self.device_state.led_pulsing_rgb[1] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedPulsingRgb(
-                    self.device_state.led_pulsing_rgb,
-                ))
-            }
-            Focus::LedPulsingB => {
-                self.device_state.led_pulsing_rgb[2] =
-                    ((self.device_state.led_pulsing_rgb[2] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedPulsingRgb(
-                    self.device_state.led_pulsing_rgb,
-                ))
-            }
-            Focus::LedLiveEdgeR => {
-                self.device_state.led_live_edge_rgb[0] =
-                    ((self.device_state.led_live_edge_rgb[0] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedLiveEdgeRgb(
-                    self.device_state.led_live_edge_rgb,
-                ))
-            }
-            Focus::LedLiveEdgeG => {
-                self.device_state.led_live_edge_rgb[1] =
-                    ((self.device_state.led_live_edge_rgb[1] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedLiveEdgeRgb(
-                    self.device_state.led_live_edge_rgb,
-                ))
-            }
-            Focus::LedLiveEdgeB => {
-                self.device_state.led_live_edge_rgb[2] =
-                    ((self.device_state.led_live_edge_rgb[2] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedLiveEdgeRgb(
-                    self.device_state.led_live_edge_rgb,
-                ))
-            }
-            Focus::LedLiveMiddleR => {
-                self.device_state.led_live_middle_rgb[0] =
-                    ((self.device_state.led_live_middle_rgb[0] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedLiveMiddleRgb(
-                    self.device_state.led_live_middle_rgb,
-                ))
-            }
-            Focus::LedLiveMiddleG => {
-                self.device_state.led_live_middle_rgb[1] =
-                    ((self.device_state.led_live_middle_rgb[1] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedLiveMiddleRgb(
-                    self.device_state.led_live_middle_rgb,
-                ))
-            }
-            Focus::LedLiveMiddleB => {
-                self.device_state.led_live_middle_rgb[2] =
-                    ((self.device_state.led_live_middle_rgb[2] as i32) + delta).clamp(0, 255) as u8;
-                Some(DeviceAction::SetMv7LedLiveMiddleRgb(
-                    self.device_state.led_live_middle_rgb,
-                ))
-            }
-            Focus::LedLiveInteriorR => {
-                self.device_state.led_live_interior_rgb[0] =
-                    ((self.device_state.led_live_interior_rgb[0] as i32) + delta).clamp(0, 255)
-                        as u8;
-                Some(DeviceAction::SetMv7LedLiveInteriorRgb(
-                    self.device_state.led_live_interior_rgb,
-                ))
-            }
-            Focus::LedLiveInteriorG => {
-                self.device_state.led_live_interior_rgb[1] =
-                    ((self.device_state.led_live_interior_rgb[1] as i32) + delta).clamp(0, 255)
-                        as u8;
-                Some(DeviceAction::SetMv7LedLiveInteriorRgb(
-                    self.device_state.led_live_interior_rgb,
-                ))
-            }
-            Focus::LedLiveInteriorB => {
-                self.device_state.led_live_interior_rgb[2] =
-                    ((self.device_state.led_live_interior_rgb[2] as i32) + delta).clamp(0, 255)
-                        as u8;
-                Some(DeviceAction::SetMv7LedLiveInteriorRgb(
-                    self.device_state.led_live_interior_rgb,
-                ))
-            }
+            Focus::LedSolidR => step_rgb(
+                &mut self.device_state.led_solid_rgb,
+                0,
+                delta,
+                DeviceAction::SetMv7LedSolidRgb,
+            ),
+            Focus::LedSolidG => step_rgb(
+                &mut self.device_state.led_solid_rgb,
+                1,
+                delta,
+                DeviceAction::SetMv7LedSolidRgb,
+            ),
+            Focus::LedSolidB => step_rgb(
+                &mut self.device_state.led_solid_rgb,
+                2,
+                delta,
+                DeviceAction::SetMv7LedSolidRgb,
+            ),
+            Focus::LedPulsingR => step_rgb(
+                &mut self.device_state.led_pulsing_rgb,
+                0,
+                delta,
+                DeviceAction::SetMv7LedPulsingRgb,
+            ),
+            Focus::LedPulsingG => step_rgb(
+                &mut self.device_state.led_pulsing_rgb,
+                1,
+                delta,
+                DeviceAction::SetMv7LedPulsingRgb,
+            ),
+            Focus::LedPulsingB => step_rgb(
+                &mut self.device_state.led_pulsing_rgb,
+                2,
+                delta,
+                DeviceAction::SetMv7LedPulsingRgb,
+            ),
+            Focus::LedLiveEdgeR => step_rgb(
+                &mut self.device_state.led_live_edge_rgb,
+                0,
+                delta,
+                DeviceAction::SetMv7LedLiveEdgeRgb,
+            ),
+            Focus::LedLiveEdgeG => step_rgb(
+                &mut self.device_state.led_live_edge_rgb,
+                1,
+                delta,
+                DeviceAction::SetMv7LedLiveEdgeRgb,
+            ),
+            Focus::LedLiveEdgeB => step_rgb(
+                &mut self.device_state.led_live_edge_rgb,
+                2,
+                delta,
+                DeviceAction::SetMv7LedLiveEdgeRgb,
+            ),
+            Focus::LedLiveMiddleR => step_rgb(
+                &mut self.device_state.led_live_middle_rgb,
+                0,
+                delta,
+                DeviceAction::SetMv7LedLiveMiddleRgb,
+            ),
+            Focus::LedLiveMiddleG => step_rgb(
+                &mut self.device_state.led_live_middle_rgb,
+                1,
+                delta,
+                DeviceAction::SetMv7LedLiveMiddleRgb,
+            ),
+            Focus::LedLiveMiddleB => step_rgb(
+                &mut self.device_state.led_live_middle_rgb,
+                2,
+                delta,
+                DeviceAction::SetMv7LedLiveMiddleRgb,
+            ),
+            Focus::LedLiveInteriorR => step_rgb(
+                &mut self.device_state.led_live_interior_rgb,
+                0,
+                delta,
+                DeviceAction::SetMv7LedLiveInteriorRgb,
+            ),
+            Focus::LedLiveInteriorG => step_rgb(
+                &mut self.device_state.led_live_interior_rgb,
+                1,
+                delta,
+                DeviceAction::SetMv7LedLiveInteriorRgb,
+            ),
+            Focus::LedLiveInteriorB => step_rgb(
+                &mut self.device_state.led_live_interior_rgb,
+                2,
+                delta,
+                DeviceAction::SetMv7LedLiveInteriorRgb,
+            ),
             Focus::EqBandSelect => {
                 if delta > 0 {
                     self.eq_selected_band = (self.eq_selected_band + 1) % 5;
@@ -1583,10 +1571,14 @@ impl App {
             Focus::EqGain(b) => {
                 let model = self.device_model;
                 let band = &mut self.device_state.eq_bands[b];
-                let moved = i32::from(band.gain_db) + delta * i32::from(model.eq_step_tenths());
+                let moved = i32::from(band.gain_db)
+                    .saturating_add(delta.saturating_mul(i32::from(model.eq_step_tenths())));
                 // Land on the step grid even if the device reported an off-grid value.
-                band.gain_db = model.snap_eq_gain_tenths(moved.clamp(-80, 60) as i16);
-                Some(DeviceAction::SetEqBandGain(b, band.gain_db))
+                let next = model.snap_eq_gain_tenths(moved.clamp(-80, 60) as i16);
+                (next != band.gain_db || emit_clamped).then(|| {
+                    band.gain_db = next;
+                    DeviceAction::SetEqBandGain(b, next)
+                })
             }
             _ => None,
         }
@@ -2430,15 +2422,11 @@ mod tests {
 
         app.focus = Focus::Denoiser;
         app.device_state.denoiser_level = 100;
-        assert!(matches!(
-            app.adjust_focused(1),
-            Some(DeviceAction::SetDenoiserLevel(100))
-        ));
+        assert!(app.adjust_focused(1).is_none());
+        assert_eq!(app.device_state.denoiser_level, 100);
         app.device_state.denoiser_level = 1;
-        assert!(matches!(
-            app.adjust_focused(-1),
-            Some(DeviceAction::SetDenoiserLevel(1))
-        ));
+        assert!(app.adjust_focused(-1).is_none());
+        assert_eq!(app.device_state.denoiser_level, 1);
         assert!(matches!(
             app.adjust_focused(1),
             Some(DeviceAction::SetDenoiserLevel(2))
@@ -2601,10 +2589,182 @@ mod tests {
             app.adjust_focused(1),
             Some(DeviceAction::SetGain(360))
         ));
+        assert!(app.adjust_focused(1).is_none());
+        assert_eq!(app.device_state.gain_tenths, 360);
+    }
+
+    #[test]
+    fn adjust_focused_returns_none_at_every_slider_floor_and_ceiling() {
+        let all_models = [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7,
+            DeviceModel::Mv7Plus,
+        ];
+        // Gain across all 6 models, plus offers() stays true at both ends.
+        for model in all_models {
+            let max = model.max_gain_tenths();
+            let mut app = App {
+                device_model: model,
+                focus: Focus::Gain,
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.device_state.gain_tenths = 0;
+            assert!(app.adjust_focused(-1).is_none(), "{model:?} gain floor");
+            assert_eq!(app.device_state.gain_tenths, 0);
+            assert!(
+                app.offers(&DeviceAction::SetGain(0)),
+                "{model:?} offers at floor"
+            );
+            assert!(app.adjust_focused(1).is_some(), "{model:?} gain off floor");
+
+            app.device_state.gain_tenths = max;
+            assert!(app.adjust_focused(1).is_none(), "{model:?} gain ceiling");
+            assert_eq!(app.device_state.gain_tenths, max);
+            assert!(
+                app.offers(&DeviceAction::SetGain(max)),
+                "{model:?} offers at ceiling"
+            );
+            assert!(
+                app.adjust_focused(-1).is_some(),
+                "{model:?} gain off ceiling"
+            );
+        }
+
+        // MonitorMix, PlaybackMix, ReverbIntensity (0..=100), Denoiser (1..=100), Tone (-10..=10).
+        let mut app = App {
+            device_model: DeviceModel::Mv7Plus,
+            ..App::default()
+        };
+        app.device_state.mode = InputMode::Manual;
+        for (focus, set_val) in [
+            (
+                Focus::MonitorMix,
+                (|s: &mut DeviceState, v: u8| s.monitor_mix = v) as fn(&mut DeviceState, u8),
+            ),
+            (Focus::PlaybackMix, |s, v| s.playback_mix = v),
+            (Focus::ReverbIntensity, |s, v| s.reverb_intensity = v),
+        ] {
+            app.focus = focus;
+            set_val(&mut app.device_state, 0);
+            assert!(app.adjust_focused(-1).is_none(), "{focus:?} floor");
+            assert!(app.adjust_focused(1).is_some(), "{focus:?} off floor");
+            set_val(&mut app.device_state, 100);
+            assert!(app.adjust_focused(1).is_none(), "{focus:?} ceiling");
+            assert!(app.adjust_focused(-1).is_some(), "{focus:?} off ceiling");
+        }
+
+        app.device_model = DeviceModel::Mv6Gen2;
+        app.focus = Focus::Denoiser;
+        app.device_state.denoiser_level = 1;
+        assert!(app.adjust_focused(-1).is_none());
+        assert!(app.adjust_focused(1).is_some());
+        app.device_state.denoiser_level = 100;
+        assert!(app.adjust_focused(1).is_none());
+        assert!(app.adjust_focused(-1).is_some());
+
+        app.focus = Focus::Tone;
+        app.device_state.tone = -10;
+        assert!(app.adjust_focused(-1).is_none());
+        assert!(app.adjust_focused(1).is_some());
+        app.device_state.tone = 10;
+        assert!(app.adjust_focused(1).is_none());
+        assert!(app.adjust_focused(-1).is_some());
+
+        // EQ bands across all models with 5-band EQ (-80..=60 tenths).
+        for model in [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6Gen2,
+        ] {
+            let mut eq_app = App {
+                device_model: model,
+                active_tab: Tab::Eq,
+                focus: Focus::EqGain(2),
+                ..App::default()
+            };
+            eq_app.device_state.eq_bands[2].gain_db = -80;
+            assert!(eq_app.adjust_focused(-1).is_none(), "{model:?} EQ floor");
+            assert!(eq_app.adjust_focused(1).is_some(), "{model:?} EQ off floor");
+            eq_app.device_state.eq_bands[2].gain_db = 60;
+            assert!(eq_app.adjust_focused(1).is_none(), "{model:?} EQ ceiling");
+            assert!(
+                eq_app.adjust_focused(-1).is_some(),
+                "{model:?} EQ off ceiling"
+            );
+        }
+
+        // All 15 MV7+ LED RGB channels (0..=255).
+        let mut led = App {
+            device_model: DeviceModel::Mv7Plus,
+            active_tab: Tab::Led,
+            ..App::default()
+        };
+        let rgb_controls = [
+            Focus::LedSolidR,
+            Focus::LedSolidG,
+            Focus::LedSolidB,
+            Focus::LedPulsingR,
+            Focus::LedPulsingG,
+            Focus::LedPulsingB,
+            Focus::LedLiveEdgeR,
+            Focus::LedLiveEdgeG,
+            Focus::LedLiveEdgeB,
+            Focus::LedLiveMiddleR,
+            Focus::LedLiveMiddleG,
+            Focus::LedLiveMiddleB,
+            Focus::LedLiveInteriorR,
+            Focus::LedLiveInteriorG,
+            Focus::LedLiveInteriorB,
+        ];
+        for focus in rgb_controls {
+            led.focus = focus;
+            led.device_state.led_solid_rgb = [0; 3];
+            led.device_state.led_pulsing_rgb = [0; 3];
+            led.device_state.led_live_edge_rgb = [0; 3];
+            led.device_state.led_live_middle_rgb = [0; 3];
+            led.device_state.led_live_interior_rgb = [0; 3];
+            assert!(led.adjust_focused(-1).is_none(), "{focus:?} floor");
+            assert!(led.adjust_focused(1).is_some(), "{focus:?} off floor");
+            led.device_state.led_solid_rgb = [255; 3];
+            led.device_state.led_pulsing_rgb = [255; 3];
+            led.device_state.led_live_edge_rgb = [255; 3];
+            led.device_state.led_live_middle_rgb = [255; 3];
+            led.device_state.led_live_interior_rgb = [255; 3];
+            assert!(led.adjust_focused(1).is_none(), "{focus:?} ceiling");
+            assert!(led.adjust_focused(-1).is_some(), "{focus:?} off ceiling");
+        }
+
+        // While unread or shown disconnected, a press at a limit still returns
+        // an action so `handle_key()` refuses it with a reason; demo mode still
+        // returns None.
+        let mut unread = App {
+            device_model: DeviceModel::Mv6,
+            focus: Focus::Gain,
+            state_unread: true,
+            ..App::default()
+        };
+        unread.device_state.gain_tenths = 360;
         assert!(matches!(
-            app.adjust_focused(1),
+            unread.adjust_focused(1),
             Some(DeviceAction::SetGain(360))
         ));
+        let mut lost = App {
+            device_model: DeviceModel::Mv6,
+            focus: Focus::MonitorMix,
+            device_connected: false,
+            ..App::default()
+        };
+        lost.device_state.monitor_mix = 0;
+        assert!(matches!(
+            lost.adjust_focused(-1),
+            Some(DeviceAction::SetMonitorMix(0))
+        ));
+        lost.demo_mode = true;
+        assert!(lost.adjust_focused(-1).is_none());
     }
 
     #[test]
