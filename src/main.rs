@@ -2727,13 +2727,19 @@ fn mark_disconnected(app: &mut App, model: DeviceModel, hint: &str) {
 /// and stay as they are: writes other than mute are then refused before
 /// anything is sent (`refused_while_disconnected()`), and `s` still saves them. Every way back reads everything
 /// (`reload_state()`) before the live poll runs, so the poll never meets the
-/// unconfirmed mute without the settings unread (`poll_live()`).
+/// unconfirmed mute without the settings unread (`poll_live()`). Pending
+/// Factory Reset and preset load confirmations are cleared too.
 fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
     // A new loss: the status no longer says a reopen is failing.
     app.reopen_failing = false;
     app.device_state.muted = false;
     app.mute_unconfirmed = true;
+    // Pending confirmations can't fire while disconnected and must not stay
+    // armed across an automatic reconnect, where the status bar no longer
+    // warns and the reconnected device's settings may have changed.
+    app.confirming_factory_reset = false;
+    app.confirming_preset_load = None;
     // It may be being updated (the notice says to connect it to a phone): no
     // update shows now, so the notice closes, or it would reopen by itself
     // at the reconnect, and focus leaves the Firmware row.
@@ -2848,6 +2854,11 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         (state.auto_position, state.auto_tone) = (position, tone);
     }
     if announce && app.device_state.mode != mode_before {
+        // The device's settings changed underneath, and the status bar is about
+        // to announce the mode change (or mark the settings unread if the
+        // re-read fails): neither confirmation should stay open.
+        app.confirming_factory_reset = false;
+        app.confirming_preset_load = None;
         // A mode changed elsewhere changes which controls apply (and on the
         // MV7 resets EQ and compressor): read everything again. The status
         // then names the re-read's values, which are what the screen shows.
@@ -5263,6 +5274,54 @@ mod tests {
                 "{focus:?}"
             );
             assert!(app.status_message.contains(STATE_UNREAD_HINT), "{focus:?}");
+        }
+    }
+
+    #[test]
+    fn losing_the_device_or_mode_readback_clears_pending_confirmations() {
+        let mut app = App {
+            device_model: DeviceModel::Mv7Plus,
+            device_connected: true,
+            confirming_factory_reset: true,
+            confirming_preset_load: Some(0),
+            editing_device_name: true,
+            name_draft: "Studio".into(),
+            ..App::default()
+        };
+        forget_on_loss(&mut app);
+        assert!(!app.device_connected);
+        assert!(!app.confirming_factory_reset);
+        assert_eq!(app.confirming_preset_load, None);
+        // Name drafts intentionally survive disconnect so the user can commit
+        // once the device reconnects.
+        assert!(app.editing_device_name);
+        assert_eq!(app.name_draft, "Studio");
+
+        // A mode switch seen by the live poll clears both confirmations whether
+        // the re-read succeeds (status announces the mode change) or fails
+        // (settings become unread and `r` must not be swallowed).
+        for refused_get in [None, Some("GAIN")] {
+            let fake = FakeDevice::with_state(
+                DeviceModel::Mv7Plus,
+                DeviceState {
+                    mode: InputMode::Auto,
+                    ..FakeDevice::seed_state(DeviceModel::Mv7Plus)
+                },
+            );
+            let device = Some(fake.open());
+            let mut app = App {
+                device_model: DeviceModel::Mv7Plus,
+                device_connected: true,
+                confirming_factory_reset: true,
+                confirming_preset_load: Some(0),
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            fake.faults_mut(|faults| faults.refused_get = refused_get.map(str::to_string));
+            let _ = poll_live(&mut app, &device);
+            assert_eq!(app.state_unread, refused_get.is_some());
+            assert!(!app.confirming_factory_reset);
+            assert_eq!(app.confirming_preset_load, None);
         }
     }
 
