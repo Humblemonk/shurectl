@@ -85,7 +85,7 @@ struct Cli {
     demo: Option<String>,
 
     /// List connected Shure devices and exit
-    #[arg(long, short)]
+    #[arg(long, short, conflicts_with = "demo")]
     list: bool,
 
     /// Open a specific device by its HID path or its serial, as --list shows
@@ -847,18 +847,22 @@ struct PendingScroll {
     action: DeviceAction,
     /// When the burst began.
     started: Instant,
-    /// The state before the burst's first tick, put back if its write fails.
+    /// The state before the burst's first tick, put back if its write fails
+    /// and compared in `flush_scroll()` to skip a burst that changed nothing.
     before: protocol::DeviceState,
 }
 
-/// Write the pending wheel adjustment, if any.
+/// Write the pending wheel adjustment, if any changed the state from before the
+/// burst.
 fn flush_scroll(
     app: &mut App,
     device: &mut Option<ShureDevice>,
     loop_state: &mut LoopState,
     now: Instant,
 ) {
-    if let Some(pending) = loop_state.pending_scroll.take() {
+    if let Some(pending) = loop_state.pending_scroll.take()
+        && app.device_state != pending.before
+    {
         send_from_tui(
             app,
             device,
@@ -1308,12 +1312,15 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
 }
 
 /// While the too-small notice hides what a key would change, keys only quit:
-/// Ctrl+C always, and `q` unless it is being typed into a name. Any key still
-/// disarms a half-clicked preset action, as it does normally.
+/// Ctrl+C always, and `q` unless it is being typed into a name or held back
+/// after a failed reconnect cut a prompt or name edit short
+/// (`App::input_cut_short`). Any key still disarms a half-clicked preset
+/// action, as it does normally.
 fn handle_key_too_small(app: &mut App, code: KeyCode, mods: KeyModifiers) {
     app.armed_preset_action = None;
-    let typed = app.editing_name() && !mods.contains(KeyModifiers::CONTROL);
-    app.should_quit = is_quit_key(code, mods) && !typed;
+    let typed =
+        (app.editing_name() || app.input_cut_short) && !mods.contains(KeyModifiers::CONTROL);
+    app.should_quit |= is_quit_key(code, mods) && !typed;
 }
 
 /// The keys that quit: `q` and Ctrl+C.
@@ -1361,7 +1368,7 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
             KeyCode::Enter if device_name => {
                 app.editing_device_name = false;
                 let name = std::mem::take(&mut app.name_draft);
-                if name.is_empty() {
+                if name.trim().is_empty() {
                     app.set_err("The device name can't be empty.");
                 } else {
                     return Some(DeviceAction::RenameDevice(name));
@@ -1479,53 +1486,52 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                 app.editing_preset_index = i;
                 return None;
             }
-            // Neither can go until the settings are read (`reads_no_state()`),
-            // nor while the device is shown disconnected
-            // (`refused_while_disconnected()`), so don't start one only to
-            // refuse it at the end, losing what was typed.
-            if matches!(app.focus, app::Focus::DeviceName | app::Focus::FactoryReset) {
-                if app.shown_disconnected() {
-                    app.set_err(app.disconnected_refusal());
+            match app.focus {
+                // On models without the control (such as the MV7's inert Info
+                // focus), Enter and Space do nothing in any connection state.
+                app::Focus::DeviceName if !app.device_model.has_device_rename() => return None,
+                app::Focus::FactoryReset if !app.supports_factory_reset() => return None,
+                app::Focus::DeviceName | app::Focus::FactoryReset => {
+                    // Neither can go until the settings are read (`reads_no_state()`),
+                    // nor while the device is shown disconnected
+                    // (`refused_while_disconnected()`), so don't start one only to
+                    // refuse it at the end, losing what was typed.
+                    if app.shown_disconnected() {
+                        app.set_err(app.disconnected_refusal());
+                        return None;
+                    }
+                    if app.state_unread {
+                        app.set_err(STATE_UNREAD_HINT);
+                        return None;
+                    }
+                    if app.focus == app::Focus::DeviceName {
+                        // An independent draft, so cancelling never changes the name.
+                        app.name_draft = match app.device_state.device_name.as_str() {
+                            "Unknown" => String::new(),
+                            name => name.to_string(),
+                        };
+                        app.editing_device_name = true;
+                    } else {
+                        app.confirming_factory_reset = true;
+                        app.set_err(
+                            "! Erase all device settings? Enter confirms, any other key cancels.",
+                        );
+                    }
                     return None;
                 }
-                if app.state_unread {
-                    app.set_err(STATE_UNREAD_HINT);
+                app::Focus::Firmware => {
+                    app.firmware_notice_visible = app.firmware_update().is_some();
                     return None;
                 }
-            }
-            if app.focus == app::Focus::DeviceName {
-                // Only focusable on models that support renaming.
-                if app.device_model.has_device_rename() {
-                    // An independent draft, so cancelling never changes the name.
-                    app.name_draft = match app.device_state.device_name.as_str() {
-                        "Unknown" => String::new(),
-                        name => name.to_string(),
-                    };
-                    app.editing_device_name = true;
-                }
-                return None;
-            }
-            if app.focus == app::Focus::Firmware {
-                app.firmware_notice_visible = app.firmware_update().is_some();
-                return None;
-            }
-            if app.focus == app::Focus::FactoryReset {
-                // The button is only drawn where a reset exists; on other models
-                // Enter on the Info tab does nothing.
-                if app.supports_factory_reset() {
-                    app.confirming_factory_reset = true;
-                    app.set_err(
-                        "! Erase all device settings? Enter confirms, any other key cancels.",
-                    );
-                }
-                return None;
+                _ => {}
             }
             app.toggle_focused()
         }
         KeyCode::Char('s') if app.active_tab == app::Tab::Presets => {
             if let app::Focus::PresetName(i) | app::Focus::PresetActions(i) = app.focus {
                 if app.preset_unreadable[i] {
-                    app.set_err(unreadable_preset_note(i));
+                    let on_actions = matches!(app.focus, app::Focus::PresetActions(_));
+                    app.set_err(unreadable_preset_note(i, on_actions));
                     return None;
                 }
                 Some(DeviceAction::SavePreset(i))
@@ -1593,7 +1599,6 @@ fn apply_action(
         app.report_unavailable_playback();
         return;
     }
-    let mode_before = app.device_state.mode;
     let result = match &action {
         DeviceAction::Refresh => refresh(app, device),
         DeviceAction::Reconnect => reconnect(app, device, Reopen::Replugged),
@@ -1990,9 +1995,9 @@ fn apply_action(
         }
     }
 
-    // A readback, a preset or an undone write may have changed the mode under
-    // the current tab.
-    app.settle_focus(mode_before);
+    // A readback, a preset or an undone write may have hidden the focused
+    // control or locked the current tab.
+    app.settle_focus();
 }
 
 /// What an action does, which decides whether it may run before the device's
@@ -2566,11 +2571,19 @@ const INPUT_CUT_SHORT_NOTE: &str =
 const PRESET_NAME_MAX_CHARS: usize = 40;
 
 /// Why `s` won't save over a preset slot whose file couldn't be read.
-fn unreadable_preset_note(index: usize) -> String {
-    format!(
-        "Preset {}'s file couldn't be read. Press d to delete it, then s to save.",
-        index + 1
-    )
+/// `d` only deletes on the actions row, so on the name row the hint names ↓ first.
+fn unreadable_preset_note(index: usize, on_actions: bool) -> String {
+    if on_actions {
+        format!(
+            "Preset {}'s file couldn't be read. Press d to delete it, then s to save.",
+            index + 1
+        )
+    } else {
+        format!(
+            "Preset {}'s file couldn't be read. Press ↓, then d to delete, then s to save.",
+            index + 1
+        )
+    }
 }
 
 /// A readback on a new connection (startup, or a reconnect) failed, so
@@ -2861,10 +2874,11 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             // The other values came from before the failed readback, so only
             // the mode, which caused it, is announced.
             app.state_unread = true;
-            app.settle_focus(mode_before);
+            app.settle_focus();
             app.set_err(format!(
-                "{} (changed on the device). {e}. {STATE_UNREAD_HINT}",
-                mode_line(app.device_state.mode)
+                "{} (changed on the device). {e}. {}",
+                mode_line(app.device_state.mode),
+                unread_hint(app)
             ));
             return Some(live);
         }
@@ -2875,7 +2889,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         // read mute alone. The hint goes first, to fit an 80-column bar.
         debug_assert!(app.state_unread);
         let muted = if state.muted { "ON" } else { "OFF" };
-        app.settle_focus(mode_before);
+        app.settle_focus();
         app.set_err(format!("{} Mute read: {muted}.", unread_hint(app)));
         return Some(live);
     }
@@ -2907,7 +2921,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             }
         }
     }
-    app.settle_focus(mode_before);
+    app.settle_focus();
     if !changed.is_empty() {
         app.set_ok(format!("{} (changed on the device)", changed.join(", ")));
         note_unread(app);
@@ -2972,10 +2986,11 @@ fn note_unread(app: &mut App) {
 }
 
 /// The "press r" hint while the settings are unread. While keys meant for
-/// what a reconnect closed are held back, `r` is one of them
-/// (`App::input_cut_short`), so Esc comes first, as in `never_read_status()`.
+/// what a reconnect closed are held back (`App::input_cut_short`), or a name
+/// is being edited, `r` doesn't refresh (it is held back, or typed into the
+/// name), so Esc comes first, as in `never_read_status()`.
 fn unread_hint(app: &App) -> &'static str {
-    if app.input_cut_short {
+    if app.input_cut_short || app.editing_name() {
         // `STATE_UNREAD_HINT` with Esc first.
         "Settings not read yet — press Esc, then r to retry."
     } else {
@@ -3261,25 +3276,7 @@ fn apply_binary_preset(
             write_mute_button(d, slot, state)?;
             write_limiter_and_compressor(d, slot, state)?;
             write_playback_level(d, slot, state)?;
-            // The MV7+ saves its reverb and LED settings together.
-            if slot.reverb_on_output.is_some() {
-                d.set_mv7_reverb_output(state.reverb_on_output)?;
-                d.set_mv7_reverb_monitor(state.reverb_monitoring)?;
-                d.set_mv7_reverb_type(&state.reverb_type)?;
-                d.set_mv7_reverb_intensity(state.reverb_intensity)?;
-            }
-            if slot.led_behavior.is_some() {
-                d.set_mv7_led_behavior(state.led_behavior)?;
-                d.set_mv7_led_brightness(state.led_brightness)?;
-                d.set_mv7_led_live_theme(state.led_live_theme)?;
-                d.set_mv7_led_solid_theme(state.led_solid_theme)?;
-                d.set_mv7_led_pulsing_theme(state.led_pulsing_theme)?;
-                d.set_mv7_led_solid_color(state.led_solid_rgb)?;
-                d.set_mv7_led_pulsing_color(state.led_pulsing_rgb)?;
-                d.set_mv7_led_live_edge(state.led_live_edge_rgb)?;
-                d.set_mv7_led_live_middle(state.led_live_middle_rgb)?;
-                d.set_mv7_led_live_interior(state.led_live_interior_rgb)?;
-            }
+            write_mv7_plus_reverb_and_led(d, slot, state)?;
         }
     }
     if write_monitor_mix {
@@ -3329,6 +3326,59 @@ fn write_voice_settings(
     }
     if slot.tone.is_some() {
         d.set_mv6_tone(state.tone)?;
+    }
+    Ok(())
+}
+
+/// MV7+ Reverb and LED settings, each written only where the preset saved it,
+/// so a hand-edited partial preset writes every field it sets and leaves the
+/// rest alone on the device.
+fn write_mv7_plus_reverb_and_led(
+    d: &ShureDevice,
+    slot: &PresetSlot,
+    state: &protocol::DeviceState,
+) -> Result<()> {
+    if slot.reverb_on_output.is_some() {
+        d.set_mv7_reverb_output(state.reverb_on_output)?;
+    }
+    if slot.reverb_monitoring.is_some() {
+        d.set_mv7_reverb_monitor(state.reverb_monitoring)?;
+    }
+    if slot.reverb_type.is_some() {
+        d.set_mv7_reverb_type(&state.reverb_type)?;
+    }
+    if slot.reverb_intensity.is_some() {
+        d.set_mv7_reverb_intensity(state.reverb_intensity)?;
+    }
+    if slot.led_behavior.is_some() {
+        d.set_mv7_led_behavior(state.led_behavior)?;
+    }
+    if slot.led_brightness.is_some() {
+        d.set_mv7_led_brightness(state.led_brightness)?;
+    }
+    if slot.led_live_theme.is_some() {
+        d.set_mv7_led_live_theme(state.led_live_theme)?;
+    }
+    if slot.led_solid_theme.is_some() {
+        d.set_mv7_led_solid_theme(state.led_solid_theme)?;
+    }
+    if slot.led_pulsing_theme.is_some() {
+        d.set_mv7_led_pulsing_theme(state.led_pulsing_theme)?;
+    }
+    if slot.led_solid_rgb.is_some() {
+        d.set_mv7_led_solid_color(state.led_solid_rgb)?;
+    }
+    if slot.led_pulsing_rgb.is_some() {
+        d.set_mv7_led_pulsing_color(state.led_pulsing_rgb)?;
+    }
+    if slot.led_live_edge_rgb.is_some() {
+        d.set_mv7_led_live_edge(state.led_live_edge_rgb)?;
+    }
+    if slot.led_live_middle_rgb.is_some() {
+        d.set_mv7_led_live_middle(state.led_live_middle_rgb)?;
+    }
+    if slot.led_live_interior_rgb.is_some() {
+        d.set_mv7_led_live_interior(state.led_live_interior_rgb)?;
     }
     Ok(())
 }
@@ -4010,6 +4060,138 @@ mod tests {
             .state;
         assert!(!mic.muted);
         assert_eq!(mic.gain_tenths, 255);
+    }
+
+    /// Wheel ticks against a clamped bound send no traffic, a burst that hits
+    /// the ceiling and keeps scrolling still writes the ceiling once, and a
+    /// burst that scrolls away and back to its starting value sends nothing.
+    #[test]
+    fn clamped_and_roundtrip_wheel_bursts_send_no_redundant_traffic() {
+        let model = DeviceModel::Mv6;
+        let fake = FakeDevice::new(model);
+        let mut device = Some(fake.open());
+        let mut app = App {
+            device_model: model,
+            ..App::default()
+        };
+        load_initial_state(&mut app, device.as_ref());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).expect("terminal");
+        let mut hits = mouse::HitMap::default();
+        terminal
+            .draw(|frame| hits = ui::draw(frame, &app))
+            .expect("draw");
+        let (area, _) = hits
+            .regions()
+            .iter()
+            .find(|(_, target)| *target == mouse::Target::Control(app::Focus::Gain))
+            .expect("Gain drawn");
+        let wheel = |kind| {
+            Some(Event::Mouse(MouseEvent {
+                kind,
+                column: area.x,
+                row: area.y,
+                modifiers: KeyModifiers::NONE,
+            }))
+        };
+        let now = Instant::now();
+        let mut loop_state = LoopState::new(now);
+
+        // Burst from 24 dB past the 36 dB ceiling: the extra clamped ticks
+        // keep the pending 36 dB write, which flushes once on an idle pass.
+        for _ in 0..15 {
+            step(
+                &mut app,
+                &mut device,
+                &hits,
+                true,
+                wheel(MouseEventKind::ScrollUp),
+                now,
+                &mut loop_state,
+            );
+        }
+        assert_eq!(app.device_state.gain_tenths, 360);
+        assert!(loop_state.pending_scroll.is_some());
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            None,
+            now,
+            &mut loop_state,
+        );
+        assert!(loop_state.pending_scroll.is_none());
+        let mic = device
+            .as_ref()
+            .expect("device")
+            .get_state()
+            .expect("readback")
+            .state;
+        assert_eq!(mic.gain_tenths, 360);
+
+        // Further wheel ticks at the ceiling send zero packets (no poll, no SET).
+        let before = fake.log_len();
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            wheel(MouseEventKind::ScrollUp),
+            now,
+            &mut loop_state,
+        );
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            None,
+            now,
+            &mut loop_state,
+        );
+        assert!(
+            fake.log_since(before).is_empty(),
+            "clamped wheel tick sent packets: {:?}",
+            fake.log_since(before)
+        );
+
+        // Scrolling down and straight back up in one burst leaves net change 0
+        // and sends nothing on flush.
+        let before = fake.log_len();
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            wheel(MouseEventKind::ScrollDown),
+            now,
+            &mut loop_state,
+        );
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            wheel(MouseEventKind::ScrollUp),
+            now,
+            &mut loop_state,
+        );
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            None,
+            now,
+            &mut loop_state,
+        );
+        assert_eq!(app.device_state.gain_tenths, 360);
+        assert!(
+            fake.log_since(before).is_empty(),
+            "roundtrip wheel burst sent packets: {:?}",
+            fake.log_since(before)
+        );
     }
 
     /// An MV7 slower than the live poll's 200 ms a line still gets its step:
@@ -4797,6 +4979,140 @@ mod tests {
         assert_eq!(after.eq_preset, EqPreset::PresenceBoost);
     }
 
+    /// Hand-edited partial MV7+ presets must write each Reverb and LED field
+    /// independently: saving one must send its SET even without `reverb_on_output`
+    /// or `led_behavior`, and must never overwrite unsaved siblings from stale
+    /// UI state.
+    #[test]
+    fn mv7_plus_partial_preset_writes_only_saved_reverb_and_led_fields() {
+        let model = DeviceModel::Mv7Plus;
+        let pulsing_custom = format!("{:02x}", protocol::LedPulsingTheme::Custom.as_byte());
+        let cases = [
+            ("reverb_on_output = false", "REVERB_OUTPUT", None),
+            ("reverb_monitoring = false", "REVERB_MONITOR", None),
+            ("reverb_type = \"studio\"", "REVERB_TYPE", None),
+            ("reverb_intensity = 85", "REVERB_INTENSITY", None),
+            ("reverb_intensity = 150", "REVERB_INTENSITY", Some("100")),
+            ("led_behavior = \"pulsing\"", "LED_BEHAVIOR", None),
+            ("led_brightness = \"low\"", "LED_BRIGHTNESS", None),
+            ("led_live_theme = \"fruity\"", "LED_LIVE_THEME", None),
+            ("led_solid_theme = \"shure\"", "LED_SOLID_THEME", None),
+            (
+                "led_pulsing_theme = \"custom\"",
+                "LED_PULSING_THEME",
+                // Write-only on the MV7+, so the fake logs the hex value byte.
+                Some(pulsing_custom.as_str()),
+            ),
+            ("led_solid_rgb = [11, 22, 33]", "LED_SOLID_COLOR", None),
+            ("led_pulsing_rgb = [44, 55, 66]", "LED_PULSING_COLOR", None),
+            ("led_live_edge_rgb = [77, 88, 99]", "LED_LIVE_EDGE", None),
+            (
+                "led_live_middle_rgb = [101, 102, 103]",
+                "LED_LIVE_MIDDLE",
+                None,
+            ),
+            (
+                "led_live_interior_rgb = [104, 105, 106]",
+                "LED_LIVE_INTERIOR",
+                None,
+            ),
+        ];
+
+        for (field_toml, expected_feature, expected_value) in cases {
+            let toml_text =
+                format!("name = \"Partial\"\ngain_db = 24.0\nmode = \"manual\"\n{field_toml}\n");
+            let slot: PresetSlot = toml::from_str(&toml_text).expect("parse partial preset");
+
+            let fake = FakeDevice::with_state(model, distinct_state());
+            let device = Some(fake.open());
+            let dev = device.as_ref().expect("device");
+            let before = dev.get_state().expect("initial readback").state;
+
+            // Load from a stale shown state (defaults differ from `distinct_state()`
+            // on every Reverb and LED field) so any stray write clobbers the fake.
+            let mut shown = DeviceState::default();
+            let start = fake.log_len();
+            let write_monitor_mix = apply_preset_to_state(&slot, &mut shown, model);
+            apply_preset_to_device(&device, &slot, &shown, model, write_monitor_mix).expect("load");
+
+            let reverb_or_led_sets: Vec<(String, String)> = fake
+                .log_since(start)
+                .into_iter()
+                .filter_map(|packet| match packet.kind {
+                    fake_hid::PacketKind::Set {
+                        feature,
+                        value,
+                        applied,
+                    } if feature.starts_with("REVERB_") || feature.starts_with("LED_") => {
+                        assert!(applied, "{field_toml}: {feature} was ignored");
+                        let value = match value {
+                            serde_json::Value::String(text) => text,
+                            other => other.to_string(),
+                        };
+                        Some((feature, value))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                reverb_or_led_sets.len(),
+                1,
+                "{field_toml}: expected only {expected_feature}, got {reverb_or_led_sets:?}"
+            );
+            assert_eq!(reverb_or_led_sets[0].0, expected_feature, "{field_toml}");
+            if let Some(expected_val) = expected_value {
+                assert_eq!(reverb_or_led_sets[0].1, expected_val, "{field_toml}");
+            }
+
+            let after = dev.get_state().expect("post-load readback").state;
+            let mut expected = before;
+            apply_preset_to_state(&slot, &mut expected, model);
+            assert_eq!(
+                after.reverb_on_output, expected.reverb_on_output,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.reverb_monitoring, expected.reverb_monitoring,
+                "{field_toml}"
+            );
+            assert_eq!(after.reverb_type, expected.reverb_type, "{field_toml}");
+            assert_eq!(
+                after.reverb_intensity, expected.reverb_intensity,
+                "{field_toml}"
+            );
+            assert_eq!(after.led_behavior, expected.led_behavior, "{field_toml}");
+            assert_eq!(
+                after.led_brightness, expected.led_brightness,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_theme, expected.led_live_theme,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_solid_theme, expected.led_solid_theme,
+                "{field_toml}"
+            );
+            assert_eq!(after.led_solid_rgb, expected.led_solid_rgb, "{field_toml}");
+            assert_eq!(
+                after.led_pulsing_rgb, expected.led_pulsing_rgb,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_edge_rgb, expected.led_live_edge_rgb,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_middle_rgb, expected.led_live_middle_rgb,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_interior_rgb, expected.led_live_interior_rgb,
+                "{field_toml}"
+            );
+        }
+    }
+
     #[test]
     fn cli_parses_mute_status_and_preset_slot() {
         let cli = Cli::try_parse_from(["shurectl", "--mute", "status"]).expect("mute status");
@@ -4810,6 +5126,38 @@ mod tests {
             );
         }
         assert!(Cli::try_parse_from(["shurectl", "--preset", "1", "--mute"]).is_err());
+    }
+
+    #[test]
+    fn cli_rejects_demo_combined_with_list() {
+        Cli::command().debug_assert();
+        for args in [
+            &["shurectl", "--demo", "--list"][..],
+            &["shurectl", "--list", "--demo"][..],
+            &["shurectl", "--demo", "mv6", "--list"][..],
+            &["shurectl", "--demo", "invalid", "--list"][..],
+            &["shurectl", "--list", "--demo", "invalid"][..],
+            &["shurectl", "-d", "-l"][..],
+            &["shurectl", "-l", "-d"][..],
+            &["shurectl", "-ld"][..],
+        ] {
+            let err = Cli::try_parse_from(args)
+                .err()
+                .unwrap_or_else(|| panic!("{args:?} must be rejected"));
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "{args:?} should fail with ArgumentConflict, got {err}"
+            );
+        }
+        assert!(Cli::try_parse_from(["shurectl", "--list"]).is_ok());
+        assert!(Cli::try_parse_from(["shurectl", "--demo"]).is_ok());
+        assert!(Cli::try_parse_from(["shurectl", "--demo", "mv6"]).is_ok());
+        #[cfg(feature = "qa")]
+        {
+            assert!(Cli::try_parse_from(["shurectl", "--qa", "--demo", "mv6"]).is_ok());
+            assert!(Cli::try_parse_from(["shurectl", "--qa", "--list"]).is_err());
+        }
     }
 
     fn device_name_focused(model: DeviceModel, name: &str) -> App {
@@ -4834,6 +5182,23 @@ mod tests {
         assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
         assert!(!app.editing_device_name);
         assert!(app.status_is_error);
+
+        // Spaces alone are also rejected and leave the existing name intact.
+        app.device_state.device_name = "Studio".into();
+        app.status_is_error = false;
+        handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        for _ in 0.."Studio".len() {
+            handle_key(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for _ in 0..3 {
+            handle_key(&mut app, KeyCode::Char(' '), KeyModifiers::NONE);
+        }
+        assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
+        assert!(!app.editing_device_name);
+        assert!(app.name_draft.is_empty());
+        assert!(app.status_is_error);
+        assert_eq!(app.status_message, "The device name can't be empty.");
+        assert_eq!(app.device_state.device_name, "Studio");
     }
 
     /// A preset name takes 40 characters of any kind, not 40 bytes, and an
@@ -4868,6 +5233,53 @@ mod tests {
             app.presets[0].as_ref().map(|slot| slot.name.as_str()),
             Some("Voice")
         );
+    }
+
+    /// Saving over an unreadable preset slot tells the user how to delete it
+    /// from where focus actually is, and both hints fit an 80-column bar: on
+    /// the name row `d` and `Delete` do nothing, so the hint names `↓` first.
+    #[test]
+    fn unreadable_preset_refusal_matches_the_focused_row() {
+        for slot in 0..presets::PRESET_COUNT {
+            for on_actions in [false, true] {
+                let note = unreadable_preset_note(slot, on_actions);
+                assert!(
+                    ratatui::text::Span::raw(note.as_str()).width() <= STATUS_FIT,
+                    "{note}"
+                );
+            }
+        }
+        let mut app = App {
+            active_tab: app::Tab::Presets,
+            focus: app::Focus::PresetName(0),
+            ..App::default()
+        };
+        app.preset_unreadable[0] = true;
+
+        assert!(handle_key(&mut app, KeyCode::Char('s'), KeyModifiers::NONE).is_none());
+        assert!(app.status_is_error);
+        assert_eq!(
+            app.status_message,
+            "Preset 1's file couldn't be read. Press ↓, then d to delete, then s to save."
+        );
+        for key in [KeyCode::Char('d'), KeyCode::Delete] {
+            assert!(handle_key(&mut app, key, KeyModifiers::NONE).is_none());
+        }
+
+        assert!(handle_key(&mut app, KeyCode::Down, KeyModifiers::NONE).is_none());
+        assert_eq!(app.focus, app::Focus::PresetActions(0));
+        assert!(handle_key(&mut app, KeyCode::Char('s'), KeyModifiers::NONE).is_none());
+        assert!(app.status_is_error);
+        assert_eq!(
+            app.status_message,
+            "Preset 1's file couldn't be read. Press d to delete it, then s to save."
+        );
+        for key in [KeyCode::Char('d'), KeyCode::Delete] {
+            assert!(matches!(
+                handle_key(&mut app, key, KeyModifiers::NONE),
+                Some(DeviceAction::DeletePreset(0))
+            ));
+        }
     }
 
     /// A Factory Reset prompt or a rename open when a reconnect's readback
@@ -4945,6 +5357,72 @@ mod tests {
         assert!(!app.editing_device_name);
     }
 
+    /// Unsupported Info controls (notably the MV7's inert `FactoryReset`
+    /// placeholder) stay a quiet no-op on Enter and Space in every connection
+    /// state, never overwriting the status with a disconnected or unread error.
+    #[test]
+    fn unsupported_info_controls_ignore_enter_and_space_in_every_connection_state() {
+        for model in [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7,
+            DeviceModel::Mv7Plus,
+        ] {
+            for (focus, supported) in [
+                (app::Focus::DeviceName, model.has_device_rename()),
+                (
+                    app::Focus::FactoryReset,
+                    App {
+                        device_model: model,
+                        ..App::default()
+                    }
+                    .supports_factory_reset(),
+                ),
+            ] {
+                for (connected, unread, expected_err) in [
+                    (false, false, Some("Nothing sent:")),
+                    (true, true, Some(STATE_UNREAD_HINT)),
+                    (false, true, Some("Nothing sent:")),
+                ] {
+                    for key in [KeyCode::Enter, KeyCode::Char(' ')] {
+                        let mut app = App {
+                            device_model: model,
+                            active_tab: app::Tab::Info,
+                            focus,
+                            device_connected: connected,
+                            state_unread: unread,
+                            ..App::default()
+                        };
+                        app.set_ok("Ready");
+                        assert!(handle_key(&mut app, key, KeyModifiers::NONE).is_none());
+                        assert!(
+                            !app.editing_device_name && !app.confirming_factory_reset,
+                            "{model:?} {focus:?} {key:?}"
+                        );
+                        if supported {
+                            assert!(app.status_is_error, "{model:?} {focus:?} {key:?}");
+                            if let Some(substr) = expected_err {
+                                assert!(
+                                    app.status_message.contains(substr),
+                                    "{model:?} {focus:?} {key:?}: {}",
+                                    app.status_message
+                                );
+                            }
+                        } else {
+                            assert!(
+                                !app.status_is_error && app.status_message == "Ready",
+                                "{model:?} {focus:?} {key:?}: {}",
+                                app.status_message
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn writes_wait_until_the_device_state_is_read() {
         let mut app = App {
@@ -5013,6 +5491,20 @@ mod tests {
         assert_eq!(app.name_draft, "Quiet");
         assert!(app.editing_preset_name);
         assert_eq!(app.armed_preset_action, None);
+        handle_key_too_small(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(app.should_quit);
+
+        // The same while keys meant for a cut-short name edit or prompt are held back.
+        let mut app = App {
+            input_cut_short: true,
+            ..App::default()
+        };
+        handle_key_too_small(&mut app, KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(!app.should_quit && app.input_cut_short);
+        handle_key_too_small(&mut app, KeyCode::Char('Q'), KeyModifiers::SHIFT);
+        assert!(!app.should_quit && app.input_cut_short);
+        handle_key_too_small(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.should_quit && app.input_cut_short);
         handle_key_too_small(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(app.should_quit);
 

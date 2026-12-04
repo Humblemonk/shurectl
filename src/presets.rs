@@ -418,7 +418,13 @@ impl PresetSlot {
                 };
                 [level, vec![denoiser, popper, self.hpf_part(), tone]].concat()
             }
-            DeviceModel::Mv6 => vec![gain, denoiser, popper, self.hpf_part(), self.tone_part()],
+            DeviceModel::Mv6 => vec![
+                if auto { mode } else { gain },
+                denoiser,
+                popper,
+                self.hpf_part(),
+                self.tone_part(),
+            ],
             DeviceModel::Mv7 if auto => vec![
                 mode,
                 self.auto_position
@@ -443,7 +449,7 @@ impl PresetSlot {
                     }
                 });
                 vec![
-                    gain,
+                    if auto { mode } else { gain },
                     denoiser,
                     popper,
                     self.hpf_part(),
@@ -1417,6 +1423,96 @@ mod tests {
             !s.contains("Comp"),
             "MV6 summary must not mention Comp: {s}"
         );
+    }
+
+    #[test]
+    fn summary_mv6_auto_shows_auto_instead_of_gain() {
+        let mut state = mv6_example_state();
+        state.mode = InputMode::Auto;
+        state.denoiser_enabled = true;
+        state.popper_stopper_enabled = false;
+        state.tone = 5;
+        state.hpf = HpfFrequency::Hz75;
+        let s =
+            PresetSlot::from_device_state("S", &state, DeviceModel::Mv6).summary(DeviceModel::Mv6);
+        assert_eq!(
+            s,
+            "Auto · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright"
+        );
+    }
+
+    #[test]
+    fn summary_mv7plus_manual_and_auto() {
+        let mut state = DeviceState {
+            gain_tenths: 240,
+            mode: InputMode::Manual,
+            denoiser_enabled: true,
+            popper_stopper_enabled: false,
+            hpf: HpfFrequency::Hz75,
+            tone: 5,
+            reverb_on_output: true,
+            reverb_type: ReverbType::Hall,
+            reverb_intensity: 35,
+            ..DeviceState::default()
+        };
+        let manual = PresetSlot::from_device_state("S", &state, DeviceModel::Mv7Plus)
+            .summary(DeviceModel::Mv7Plus);
+        assert_eq!(
+            manual,
+            "24 dB · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright · Reverb: Hall 35%"
+        );
+
+        state.mode = InputMode::Auto;
+        state.reverb_on_output = false;
+        let auto = PresetSlot::from_device_state("S", &state, DeviceModel::Mv7Plus)
+            .summary(DeviceModel::Mv7Plus);
+        assert_eq!(
+            auto,
+            "Auto · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright · Reverb: off"
+        );
+    }
+
+    #[test]
+    fn summary_auto_shows_auto_without_gain_on_every_model() {
+        let models = [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7,
+            DeviceModel::Mv7Plus,
+        ];
+        for model in models {
+            let auto_state = DeviceState {
+                mode: InputMode::Auto,
+                gain_tenths: 240,
+                ..DeviceState::default()
+            };
+            let auto = PresetSlot::from_device_state("A", &auto_state, model).summary(model);
+            assert!(
+                auto.starts_with("Auto"),
+                "{model:?} Auto summary should start with Auto: {auto}"
+            );
+            assert!(
+                !auto.contains("dB"),
+                "{model:?} Auto summary should omit unused Manual gain: {auto}"
+            );
+
+            let manual_state = DeviceState {
+                mode: InputMode::Manual,
+                gain_tenths: 240,
+                ..DeviceState::default()
+            };
+            let manual = PresetSlot::from_device_state("M", &manual_state, model).summary(model);
+            assert!(
+                manual.contains("24 dB"),
+                "{model:?} Manual summary should show gain: {manual}"
+            );
+            assert!(
+                !manual.contains("Auto"),
+                "{model:?} Manual summary should not mention Auto: {manual}"
+            );
+        }
     }
 
     #[test]

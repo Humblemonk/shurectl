@@ -1,0 +1,10 @@
+{"scenario": "preset-auto-summary", "models": "all"}
+{"click_on": "Auto Level"}
+{"click_on": "Presets"}
+{"key": "s"}
+{"expect": {"status": "Saved to \"Preset 1\".", "screen_contains": "Auto", "screen_not_contains": "dB"}}
+{"click_on": "Main"}
+{"click_on": "Manual"}
+{"click_on": "Presets"}
+{"key": "s"}
+{"expect": {"status": "Saved to \"Preset 1\".", "screen_contains": "dB", "screen_not_contains": "Auto"}}

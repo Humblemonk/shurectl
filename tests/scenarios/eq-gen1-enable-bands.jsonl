@@ -1,9 +1,12 @@
 {"scenario": "eq-gen1-enable-bands", "models": ["mvx2u"], "modes": ["fake"]}
 {"click_on": "EQ"}
-{"expect": {"focus": "EqEnable", "screen_contains": "EQ:  ○ OFF"}}
+{"expect": {"focus": "EqEnable", "screen_contains": "EQ:  ○ OFF", "style": {"text": "EQ:", "fg": "C_ACCENT"}}}
+{"expect": {"focus": "EqEnable", "screen_contains": "[Enter] toggle"}}
 {"key": "Enter"}
 {"expect": {"status": "EQ → Enabled", "set": {"feature": "EQ", "value": true}, "state": {"eq_enabled": true}, "screen_contains": "EQ:  ● ON"}}
-{"key": "Down", "repeat": 2}
+{"key": "Down"}
+{"expect": {"focus": "EqBandSelect", "screen_not_contains": "[Enter] toggle", "style": {"text": "EQ:", "fg": "C_DIM"}}}
+{"key": "Down"}
 {"expect": {"focus": "EqBandEnable(0)"}}
 {"key": "Enter"}
 {"expect": {"status": "EQ Band 1 → ON", "set": {"feature": "EQ_BAND_1_ENABLE", "value": true}, "state": {"eq_band_enables": [true, false, false, false, false]}}}
