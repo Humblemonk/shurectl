@@ -2798,9 +2798,7 @@ fn draw_led_cycle_row(
             Span::styled(format!("{label}:  "), Style::default().fg(C_DIM)),
             Span::styled(
                 format!("[ {value} ]"),
-                Style::default()
-                    .fg(if focused { C_FOCUS } else { C_TEXT })
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
             ),
         ],
         focused,
@@ -5678,5 +5676,59 @@ mod tests {
             center.abs_diff(expected_col) <= 2,
             "'-24' centre at col {center}, expected ~{expected_col}"
         );
+    }
+
+    /// Focused LED cycle rows keep their `[ value ]` in white `C_TEXT` — the
+    /// thick lime border and title from `card_block()` already mark focus.
+    #[test]
+    fn focused_led_cycle_rows_keep_values_white() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let cases = [
+            (DeviceModel::Mv7, Focus::LedLiveMeter, "[ ON ]"),
+            (DeviceModel::Mv7, Focus::LedNightMode, "[ OFF ]"),
+            (DeviceModel::Mv7Plus, Focus::LedBehavior, "[ Live ]"),
+            (DeviceModel::Mv7Plus, Focus::LedBrightness, "[ High ]"),
+            (DeviceModel::Mv7Plus, Focus::LedTheme, "[ Default ]"),
+        ];
+        for (model, focus, value) in cases {
+            let app = App {
+                device_model: model,
+                active_tab: Tab::Led,
+                focus,
+                ..App::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+            terminal
+                .draw(|f| {
+                    draw(f, &app);
+                })
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            let text = buffer_text(buffer);
+            let (row_idx, col_idx) = text
+                .lines()
+                .enumerate()
+                .find_map(|(y, line)| {
+                    line.find(value)
+                        .map(|byte| (y as u16, line[..byte].chars().count() as u16))
+                })
+                .unwrap_or_else(|| panic!("{model:?} {focus:?}: {value:?} missing\n{text}"));
+            for offset in 0..value.chars().count() as u16 {
+                let cell = &buffer[(col_idx + offset, row_idx)];
+                assert_eq!(
+                    cell.fg, C_TEXT,
+                    "{model:?} {focus:?}: {value:?} cell {offset} should be C_TEXT"
+                );
+                assert!(
+                    cell.modifier.contains(Modifier::BOLD),
+                    "{model:?} {focus:?}: {value:?} cell {offset} should stay bold"
+                );
+            }
+            // The focused row's left border is thick lime (`C_FOCUS`).
+            let border = &buffer[(1, row_idx)];
+            assert_eq!(border.symbol(), "┃", "{model:?} {focus:?} thick border");
+            assert_eq!(border.fg, C_FOCUS, "{model:?} {focus:?} focus border");
+        }
     }
 }
