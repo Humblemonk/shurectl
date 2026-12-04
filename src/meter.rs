@@ -34,7 +34,7 @@ pub const METER_FLOOR_DB: f32 = -60.0;
 /// Highest dBFS a reading can hold. A float stream may go past full scale,
 /// but an infinite sample from a broken host would overflow the gain check's
 /// arithmetic (`gain_check::advise()`).
-const METER_CEILING_DB: f32 = 20.0;
+pub const METER_CEILING_DB: f32 = 20.0;
 
 // ── Rolling peak window ───────────────────────────────────────────────────────
 
@@ -464,8 +464,19 @@ impl Drop for StderrSuppressor {
 
 // ── Stream builder ────────────────────────────────────────────────────────────
 
+/// Convert a dBFS reading to tenths of a dB, clamped to
+/// `[METER_FLOOR_DB, METER_CEILING_DB]` and rounded.
+pub fn dbfs_to_x10(dbfs: f64) -> i32 {
+    let clamped = if dbfs.is_nan() {
+        f64::from(METER_FLOOR_DB)
+    } else {
+        dbfs.clamp(f64::from(METER_FLOOR_DB), f64::from(METER_CEILING_DB))
+    };
+    (clamped * 10.0).round() as i32
+}
+
 /// Sample-peak level of one callback buffer (all channels) as `dbfs * 10`,
-/// rounded and floored at `METER_FLOOR_DB`.
+/// rounded and clamped to `[METER_FLOOR_DB, METER_CEILING_DB]`.
 fn peak_dbfs_x10<S>(data: &[S]) -> i32
 where
     S: SizedSample,
@@ -476,11 +487,11 @@ where
         .map(|&s| <f32 as FromSample<S>>::from_sample_(s).abs())
         .fold(0.0_f32, f32::max);
     let dbfs = if peak > 0.0 {
-        (20.0 * peak.log10()).clamp(METER_FLOOR_DB, METER_CEILING_DB)
+        20.0 * peak.log10()
     } else {
         METER_FLOOR_DB
     };
-    (dbfs * 10.0).round() as i32
+    dbfs_to_x10(f64::from(dbfs))
 }
 
 /// Build a typed input stream for sample type `S` that pushes each callback's
@@ -723,5 +734,21 @@ mod tests {
         assert_eq!(peak_dbfs_x10(&[10f32.powf(-2.96 / 20.0)]), -30);
         // Past full scale it caps, so the gain check's arithmetic can't overflow.
         assert_eq!(peak_dbfs_x10(&[f32::INFINITY]), 200);
+    }
+
+    #[test]
+    fn dbfs_to_x10_clamps_and_rounds() {
+        assert_eq!(dbfs_to_x10(-12.5), -125);
+        assert_eq!(dbfs_to_x10(-2.96), -30);
+        assert_eq!(dbfs_to_x10(0.0), 0);
+        assert_eq!(dbfs_to_x10(f64::from(METER_FLOOR_DB)), -600);
+        assert_eq!(dbfs_to_x10(f64::from(METER_CEILING_DB)), 200);
+        assert_eq!(dbfs_to_x10(-100.0), -600);
+        assert_eq!(dbfs_to_x10(-1e20), -600);
+        assert_eq!(dbfs_to_x10(f64::NEG_INFINITY), -600);
+        assert_eq!(dbfs_to_x10(50.0), 200);
+        assert_eq!(dbfs_to_x10(1e20), 200);
+        assert_eq!(dbfs_to_x10(f64::INFINITY), 200);
+        assert_eq!(dbfs_to_x10(f64::NAN), -600);
     }
 }
