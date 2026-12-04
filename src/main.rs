@@ -2851,8 +2851,9 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             app.state_unread = true;
             app.settle_focus();
             app.set_err(format!(
-                "{} (changed on the device). {e}. {STATE_UNREAD_HINT}",
-                mode_line(app.device_state.mode)
+                "{} (changed on the device). {e}. {}",
+                mode_line(app.device_state.mode),
+                unread_hint(app)
             ));
             return Some(live);
         }
@@ -2960,10 +2961,11 @@ fn note_unread(app: &mut App) {
 }
 
 /// The "press r" hint while the settings are unread. While keys meant for
-/// what a reconnect closed are held back, `r` is one of them
-/// (`App::input_cut_short`), so Esc comes first, as in `never_read_status()`.
+/// what a reconnect closed are held back (`App::input_cut_short`), or a name
+/// is being edited, `r` doesn't refresh (it is held back, or typed into the
+/// name), so Esc comes first, as in `never_read_status()`.
 fn unread_hint(app: &App) -> &'static str {
-    if app.input_cut_short {
+    if app.input_cut_short || app.editing_name() {
         // `STATE_UNREAD_HINT` with Esc first.
         "Settings not read yet — press Esc, then r to retry."
     } else {
