@@ -51,7 +51,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `quit-ctrl-c` | all | fake, demo | Ctrl-C quits |
 | `demo-starts-like-shurectl-demo` | all | demo | Demo mode starts where `--demo` does (Auto Level, 36 dB, "Demo mode" status, no serial), switches to Manual and steps gain down from 36 dB |
 | `mouse-click-targets-dynamics` | all | fake | The same click-target check on the Dynamics tab, at 120x40 and 80x24 |
-| `meter-peak-hold-expires` | all | fake | The level bar follows the newest peak for 0.3 s and the `pk` readout holds the loudest for 3 s, on the harness's fake clock |
+| `meter-peak-hold-expires` | all | fake | The level bar follows the newest peak for 0.3 s, the `pk` readout holds the loudest for 3 s on the harness's fake clock, and full scale formats as `0.0 dBFS` / `pk 0.0` without a `+` sign |
 | `harness-demo-skips-no-packets` | all | fake, demo | Harness: `no_packets` is a packet check, skipped in demo mode rather than failed |
 | `harness-mv7-demo-has-no-device-name` | MV7 | fake, demo | Harness: the MV7 Info tab shows no device name, as the MV7 has none |
 

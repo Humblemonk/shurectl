@@ -9,3 +9,5 @@
 {"expect": {"screen_contains": ["-30.0 dBFS", "pk -30.0"], "screen_not_contains": "pk -12.5"}}
 {"tick": 3500}
 {"expect": {"screen_contains": "---", "screen_not_contains": ["dBFS", "pk -"]}}
+{"meter": 0}
+{"expect": {"screen_contains": ["0.0 dBFS", "pk 0.0"], "screen_not_contains": ["+0.0"]}}
