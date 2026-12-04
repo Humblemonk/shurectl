@@ -240,6 +240,36 @@ fn scenarios() {
     );
 }
 
+/// Every scenario file has one row in `tests/scenarios/README.md`, and no row
+/// names a missing file, so the scenario index stays in step with the files.
+#[test]
+fn every_scenario_is_listed_in_readme() {
+    use std::collections::BTreeSet;
+
+    let files: BTreeSet<String> = load_scenarios().into_iter().map(|s| s.name).collect();
+    let readme = std::fs::read_to_string(tests_dir().join("scenarios").join("README.md"))
+        .expect("read tests/scenarios/README.md");
+    let mut listed = BTreeSet::new();
+    let mut duplicates = Vec::new();
+    for line in readme.lines() {
+        let Some(rest) = line.strip_prefix("| `") else {
+            continue;
+        };
+        let Some((name, _)) = rest.split_once("` |") else {
+            continue;
+        };
+        if !listed.insert(name.to_string()) {
+            duplicates.push(name.to_string());
+        }
+    }
+    let missing: Vec<&String> = files.difference(&listed).collect();
+    let stale: Vec<&String> = listed.difference(&files).collect();
+    assert!(
+        missing.is_empty() && stale.is_empty() && duplicates.is_empty(),
+        "tests/scenarios/README.md out of sync with tests/scenarios/*.jsonl:\n  missing: {missing:?}\n  stale: {stale:?}\n  duplicates: {duplicates:?}"
+    );
+}
+
 /// The only test of the real terminal path: start the TUI under a
 /// pseudo-terminal, wait for its header, quit with `q`, and check that it
 /// exits cleanly and leaves the alternate screen.

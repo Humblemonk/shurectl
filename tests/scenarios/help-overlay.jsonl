@@ -1,6 +1,6 @@
 {"scenario": "help-overlay", "models": "all"}
 {"key": "?"}
-{"expect": {"help_visible": true}}
+{"expect": {"help_visible": true, "screen_contains": "Delete preset (on actions)"}}
 {"key": "Down"}
 {"click": [2, 6]}
 {"expect": {"help_visible": true, "focus": "Mode", "no_packets": true}}

@@ -1293,15 +1293,16 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
 }
 
 /// While the too-small notice hides what a key would change, keys only quit:
-/// Ctrl+C always, and `q` unless it is being typed into a name. Any key still
-/// disarms a half-clicked preset action, as it does normally.
+/// Ctrl+C always, and `q`/`Q` unless a name is being edited (where they are
+/// ignored rather than typed). Any key still disarms a half-clicked preset
+/// action, as it does normally.
 fn handle_key_too_small(app: &mut App, code: KeyCode, mods: KeyModifiers) {
     app.armed_preset_action = None;
     let typed = app.editing_name() && !mods.contains(KeyModifiers::CONTROL);
     app.should_quit = is_quit_key(code, mods) && !typed;
 }
 
-/// The keys that quit: `q` and Ctrl+C.
+/// The keys that quit: `q`, `Q` and Ctrl+C.
 fn is_quit_key(code: KeyCode, mods: KeyModifiers) -> bool {
     matches!(code, KeyCode::Char('q') | KeyCode::Char('Q'))
         || (code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL))
