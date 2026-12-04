@@ -1338,13 +1338,10 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
             (PRESET_NAME_MAX_CHARS, false)
         };
         match code {
-            // Shown disconnected or with unread settings, nothing would be
-            // sent: the editor stays open with what was typed.
+            // Shown disconnected, nothing would be sent: the editor stays
+            // open with what was typed, for an Enter once it reconnects.
             KeyCode::Enter if device_name && app.shown_disconnected() => {
                 app.set_err(app.disconnected_refusal());
-            }
-            KeyCode::Enter if device_name && app.state_unread => {
-                app.set_err(unread_hint(app));
             }
             KeyCode::Enter if device_name => {
                 app.editing_device_name = false;
@@ -2960,10 +2957,10 @@ fn note_unread(app: &mut App) {
     }
 }
 
-/// The "press r" hint while the settings are unread. While `r` can't trigger
-/// refresh — keys meant for what a reconnect closed are held back
-/// (`App::input_cut_short`), or a name editor is taking typed characters
-/// (`App::editing_name()`) — Esc comes first, as in `never_read_status()`.
+/// The "press r" hint while the settings are unread. While keys meant for
+/// what a reconnect closed are held back (`App::input_cut_short`), or a name
+/// is being edited, `r` doesn't refresh (it is held back, or typed into the
+/// name), so Esc comes first, as in `never_read_status()`.
 fn unread_hint(app: &App) -> &'static str {
     if app.input_cut_short || app.editing_name() {
         // `STATE_UNREAD_HINT` with Esc first.
@@ -4864,58 +4861,6 @@ mod tests {
         let mut app = device_name_focused(DeviceModel::Mv7, "Studio");
         assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
         assert!(!app.editing_device_name);
-    }
-
-    #[test]
-    fn unread_state_keeps_device_name_draft_on_enter() {
-        let mut app = device_name_focused(DeviceModel::Mvx2u, "Old");
-        handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-        for c in "KeepMe".chars() {
-            handle_key(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
-        }
-        assert!(app.editing_device_name);
-        assert_eq!(app.name_draft, "OldKeepMe");
-
-        // Settings turn unread mid-edit: Enter refuses without discarding the
-        // draft, and says Esc comes before r while the editor holds typing.
-        app.state_unread = true;
-        assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
-        assert!(app.editing_device_name);
-        assert_eq!(app.name_draft, "OldKeepMe");
-        assert!(app.status_is_error);
-        assert!(
-            app.status_message.contains("press Esc, then r to retry"),
-            "{}",
-            app.status_message
-        );
-
-        // If the device is also shown disconnected, that refusal takes
-        // precedence and still keeps the draft.
-        app.device_connected = false;
-        assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
-        assert!(app.editing_device_name);
-        assert_eq!(app.name_draft, "OldKeepMe");
-        assert_eq!(app.status_message, app.disconnected_refusal());
-
-        // Once reconnected and read back, Enter commits the preserved draft.
-        app.device_connected = true;
-        app.state_unread = false;
-        assert!(matches!(
-            handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE),
-            Some(DeviceAction::RenameDevice(name)) if name == "OldKeepMe"
-        ));
-        assert!(!app.editing_device_name);
-        assert!(app.name_draft.is_empty());
-
-        // Preset name edits touch only preset files, so Enter still commits
-        // while the device settings are unread.
-        let mut preset_app = editing_preset_name("Voice");
-        preset_app.state_unread = true;
-        assert!(matches!(
-            handle_key(&mut preset_app, KeyCode::Enter, KeyModifiers::NONE),
-            Some(DeviceAction::PersistPresetName(0))
-        ));
-        assert!(!preset_app.editing_preset_name);
     }
 
     #[test]
