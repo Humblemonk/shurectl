@@ -3246,25 +3246,7 @@ fn apply_binary_preset(
             write_mute_button(d, slot, state)?;
             write_limiter_and_compressor(d, slot, state)?;
             write_playback_level(d, slot, state)?;
-            // The MV7+ saves its reverb and LED settings together.
-            if slot.reverb_on_output.is_some() {
-                d.set_mv7_reverb_output(state.reverb_on_output)?;
-                d.set_mv7_reverb_monitor(state.reverb_monitoring)?;
-                d.set_mv7_reverb_type(&state.reverb_type)?;
-                d.set_mv7_reverb_intensity(state.reverb_intensity)?;
-            }
-            if slot.led_behavior.is_some() {
-                d.set_mv7_led_behavior(state.led_behavior)?;
-                d.set_mv7_led_brightness(state.led_brightness)?;
-                d.set_mv7_led_live_theme(state.led_live_theme)?;
-                d.set_mv7_led_solid_theme(state.led_solid_theme)?;
-                d.set_mv7_led_pulsing_theme(state.led_pulsing_theme)?;
-                d.set_mv7_led_solid_color(state.led_solid_rgb)?;
-                d.set_mv7_led_pulsing_color(state.led_pulsing_rgb)?;
-                d.set_mv7_led_live_edge(state.led_live_edge_rgb)?;
-                d.set_mv7_led_live_middle(state.led_live_middle_rgb)?;
-                d.set_mv7_led_live_interior(state.led_live_interior_rgb)?;
-            }
+            write_mv7_plus_reverb_and_led(d, slot, state)?;
         }
     }
     if write_monitor_mix {
@@ -3314,6 +3296,59 @@ fn write_voice_settings(
     }
     if slot.tone.is_some() {
         d.set_mv6_tone(state.tone)?;
+    }
+    Ok(())
+}
+
+/// MV7+ Reverb and LED settings, each written only where the preset saved it,
+/// so a hand-edited partial preset writes every field it sets and leaves the
+/// rest alone on the device.
+fn write_mv7_plus_reverb_and_led(
+    d: &ShureDevice,
+    slot: &PresetSlot,
+    state: &protocol::DeviceState,
+) -> Result<()> {
+    if slot.reverb_on_output.is_some() {
+        d.set_mv7_reverb_output(state.reverb_on_output)?;
+    }
+    if slot.reverb_monitoring.is_some() {
+        d.set_mv7_reverb_monitor(state.reverb_monitoring)?;
+    }
+    if slot.reverb_type.is_some() {
+        d.set_mv7_reverb_type(&state.reverb_type)?;
+    }
+    if slot.reverb_intensity.is_some() {
+        d.set_mv7_reverb_intensity(state.reverb_intensity)?;
+    }
+    if slot.led_behavior.is_some() {
+        d.set_mv7_led_behavior(state.led_behavior)?;
+    }
+    if slot.led_brightness.is_some() {
+        d.set_mv7_led_brightness(state.led_brightness)?;
+    }
+    if slot.led_live_theme.is_some() {
+        d.set_mv7_led_live_theme(state.led_live_theme)?;
+    }
+    if slot.led_solid_theme.is_some() {
+        d.set_mv7_led_solid_theme(state.led_solid_theme)?;
+    }
+    if slot.led_pulsing_theme.is_some() {
+        d.set_mv7_led_pulsing_theme(state.led_pulsing_theme)?;
+    }
+    if slot.led_solid_rgb.is_some() {
+        d.set_mv7_led_solid_color(state.led_solid_rgb)?;
+    }
+    if slot.led_pulsing_rgb.is_some() {
+        d.set_mv7_led_pulsing_color(state.led_pulsing_rgb)?;
+    }
+    if slot.led_live_edge_rgb.is_some() {
+        d.set_mv7_led_live_edge(state.led_live_edge_rgb)?;
+    }
+    if slot.led_live_middle_rgb.is_some() {
+        d.set_mv7_led_live_middle(state.led_live_middle_rgb)?;
+    }
+    if slot.led_live_interior_rgb.is_some() {
+        d.set_mv7_led_live_interior(state.led_live_interior_rgb)?;
     }
     Ok(())
 }
@@ -4711,6 +4746,140 @@ mod tests {
         );
         let after = load_on_fake(&mv7, &mv7plus, DeviceState::default());
         assert_eq!(after.eq_preset, EqPreset::PresenceBoost);
+    }
+
+    /// Hand-edited partial MV7+ presets must write each Reverb and LED field
+    /// independently: saving one must send its SET even without `reverb_on_output`
+    /// or `led_behavior`, and must never overwrite unsaved siblings from stale
+    /// UI state.
+    #[test]
+    fn mv7_plus_partial_preset_writes_only_saved_reverb_and_led_fields() {
+        let model = DeviceModel::Mv7Plus;
+        let pulsing_custom = format!("{:02x}", protocol::LedPulsingTheme::Custom.as_byte());
+        let cases = [
+            ("reverb_on_output = false", "REVERB_OUTPUT", None),
+            ("reverb_monitoring = false", "REVERB_MONITOR", None),
+            ("reverb_type = \"studio\"", "REVERB_TYPE", None),
+            ("reverb_intensity = 85", "REVERB_INTENSITY", None),
+            ("reverb_intensity = 150", "REVERB_INTENSITY", Some("100")),
+            ("led_behavior = \"pulsing\"", "LED_BEHAVIOR", None),
+            ("led_brightness = \"low\"", "LED_BRIGHTNESS", None),
+            ("led_live_theme = \"fruity\"", "LED_LIVE_THEME", None),
+            ("led_solid_theme = \"shure\"", "LED_SOLID_THEME", None),
+            (
+                "led_pulsing_theme = \"custom\"",
+                "LED_PULSING_THEME",
+                // Write-only on the MV7+, so the fake logs the hex value byte.
+                Some(pulsing_custom.as_str()),
+            ),
+            ("led_solid_rgb = [11, 22, 33]", "LED_SOLID_COLOR", None),
+            ("led_pulsing_rgb = [44, 55, 66]", "LED_PULSING_COLOR", None),
+            ("led_live_edge_rgb = [77, 88, 99]", "LED_LIVE_EDGE", None),
+            (
+                "led_live_middle_rgb = [101, 102, 103]",
+                "LED_LIVE_MIDDLE",
+                None,
+            ),
+            (
+                "led_live_interior_rgb = [104, 105, 106]",
+                "LED_LIVE_INTERIOR",
+                None,
+            ),
+        ];
+
+        for (field_toml, expected_feature, expected_value) in cases {
+            let toml_text =
+                format!("name = \"Partial\"\ngain_db = 24.0\nmode = \"manual\"\n{field_toml}\n");
+            let slot: PresetSlot = toml::from_str(&toml_text).expect("parse partial preset");
+
+            let fake = FakeDevice::with_state(model, distinct_state());
+            let device = Some(fake.open());
+            let dev = device.as_ref().expect("device");
+            let before = dev.get_state().expect("initial readback").state;
+
+            // Load from a stale shown state (defaults differ from `distinct_state()`
+            // on every Reverb and LED field) so any stray write clobbers the fake.
+            let mut shown = DeviceState::default();
+            let start = fake.log_len();
+            let write_monitor_mix = apply_preset_to_state(&slot, &mut shown, model);
+            apply_preset_to_device(&device, &slot, &shown, model, write_monitor_mix).expect("load");
+
+            let reverb_or_led_sets: Vec<(String, String)> = fake
+                .log_since(start)
+                .into_iter()
+                .filter_map(|packet| match packet.kind {
+                    fake_hid::PacketKind::Set {
+                        feature,
+                        value,
+                        applied,
+                    } if feature.starts_with("REVERB_") || feature.starts_with("LED_") => {
+                        assert!(applied, "{field_toml}: {feature} was ignored");
+                        let value = match value {
+                            serde_json::Value::String(text) => text,
+                            other => other.to_string(),
+                        };
+                        Some((feature, value))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                reverb_or_led_sets.len(),
+                1,
+                "{field_toml}: expected only {expected_feature}, got {reverb_or_led_sets:?}"
+            );
+            assert_eq!(reverb_or_led_sets[0].0, expected_feature, "{field_toml}");
+            if let Some(expected_val) = expected_value {
+                assert_eq!(reverb_or_led_sets[0].1, expected_val, "{field_toml}");
+            }
+
+            let after = dev.get_state().expect("post-load readback").state;
+            let mut expected = before;
+            apply_preset_to_state(&slot, &mut expected, model);
+            assert_eq!(
+                after.reverb_on_output, expected.reverb_on_output,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.reverb_monitoring, expected.reverb_monitoring,
+                "{field_toml}"
+            );
+            assert_eq!(after.reverb_type, expected.reverb_type, "{field_toml}");
+            assert_eq!(
+                after.reverb_intensity, expected.reverb_intensity,
+                "{field_toml}"
+            );
+            assert_eq!(after.led_behavior, expected.led_behavior, "{field_toml}");
+            assert_eq!(
+                after.led_brightness, expected.led_brightness,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_theme, expected.led_live_theme,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_solid_theme, expected.led_solid_theme,
+                "{field_toml}"
+            );
+            assert_eq!(after.led_solid_rgb, expected.led_solid_rgb, "{field_toml}");
+            assert_eq!(
+                after.led_pulsing_rgb, expected.led_pulsing_rgb,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_edge_rgb, expected.led_live_edge_rgb,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_middle_rgb, expected.led_live_middle_rgb,
+                "{field_toml}"
+            );
+            assert_eq!(
+                after.led_live_interior_rgb, expected.led_live_interior_rgb,
+                "{field_toml}"
+            );
+        }
     }
 
     #[test]
