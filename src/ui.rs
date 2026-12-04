@@ -3127,12 +3127,6 @@ fn draw_dynamics_tab(f: &mut UiFrame, app: &App, area: Rect) {
 // MV7 EQ Tab — one four-way preset (High Pass and Presence Boost switches)
 // ─────────────────────────────────────────────────────────────────────────────
 fn draw_mv7_eq_tab(f: &mut UiFrame, app: &App, area: Rect) {
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints(vec![Constraint::Ratio(1, 3); 3])
-        .horizontal_margin(1)
-        .split(area);
-
     let options = enum_options(
         &[
             EqPreset::Flat,
@@ -3142,8 +3136,14 @@ fn draw_mv7_eq_tab(f: &mut UiFrame, app: &App, area: Rect) {
         ],
         app.device_state.eq_preset,
     );
-    f.control(cols[0], Focus::EqPreset);
-    draw_enum_card(f, app, Focus::EqPreset, "EQ", &options, cols[0]);
+    // "▶ High Pass + Presence Boost" (28 cells) plus the card's border and
+    // horizontal padding (4 cells) needs 32 cells; keep a third of the width
+    // when the terminal is wide enough, like the Dynamics cards.
+    let [card, _] = Layout::horizontal([Constraint::Min(34), Constraint::Ratio(2, 3)])
+        .horizontal_margin(1)
+        .areas(area);
+    f.control(card, Focus::EqPreset);
+    draw_enum_card(f, app, Focus::EqPreset, "EQ", &options, card);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4488,7 +4488,7 @@ pub fn palette_name(color: Color) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     const MODELS: [DeviceModel; 6] = [
         DeviceModel::Mvx2u,
@@ -5339,11 +5339,15 @@ mod tests {
         text
     }
 
-    /// The words and click targets a `width`×`height` render shows, leaving out
-    /// what may be cut short: the status bar (it falls back to a short hint), the
-    /// hints beside the focused control (the status bar and help list those
+    /// The click targets and word counts a `width`×`height` render shows, leaving
+    /// out what may be cut short: the status bar (it falls back to a short hint),
+    /// the hints beside the focused control (the status bar and help list those
     /// keys), and the Info tab's static Capabilities list below its controls.
-    fn visible_content(app: &App, width: u16, height: u16) -> BTreeSet<String> {
+    fn visible_content(
+        app: &App,
+        width: u16,
+        height: u16,
+    ) -> (BTreeSet<String>, BTreeMap<String, usize>) {
         const FOCUS_HINTS: [&str; 9] = [
             "[Enter] cycle",
             "[Enter] toggle",
@@ -5356,7 +5360,7 @@ mod tests {
             "[Enter] details",
         ];
         let (text, hits) = render_text(draw_ui, app, width, height);
-        let mut content: BTreeSet<String> = (0..height.saturating_sub(1))
+        let targets: BTreeSet<String> = (0..height.saturating_sub(1))
             .flat_map(|y| (0..width).map(move |x| (x, y)))
             .filter_map(|(x, y)| hits.target_at(x, y))
             .map(|target| format!("{target:?}"))
@@ -5375,12 +5379,14 @@ mod tests {
             text = text.replace(hint, " ");
         }
         // Borders and bar glyphs separate words but aren't words themselves.
-        content.extend(
-            text.split(|c: char| !(c.is_ascii_alphanumeric() || ".%+-:/[]".contains(c)))
-                .filter(|word| !word.is_empty())
-                .map(str::to_string),
-        );
-        content
+        let mut words: BTreeMap<String, usize> = BTreeMap::new();
+        for word in text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || ".%+-:/[]".contains(c)))
+            .filter(|word| !word.is_empty())
+        {
+            *words.entry(word.to_string()).or_default() += 1;
+        }
+        (targets, words)
     }
 
     /// Every screen shows all of its content at `MIN_SIZE`, and a focused
@@ -5425,10 +5431,15 @@ mod tests {
                 }
                 return;
             }
-            let lost: Vec<String> = visible_content(app, 160, 60)
-                .difference(&visible_content(app, width, height))
-                .cloned()
-                .collect();
+            let (wide_targets, wide_words) = visible_content(app, 160, 60);
+            let (narrow_targets, narrow_words) = visible_content(app, width, height);
+            let mut lost: Vec<String> = wide_targets.difference(&narrow_targets).cloned().collect();
+            for (word, wide_count) in &wide_words {
+                let narrow_count = narrow_words.get(word).copied().unwrap_or(0);
+                if narrow_count < *wide_count {
+                    lost.push(format!("{word} ({narrow_count}/{wide_count})"));
+                }
+            }
             assert!(
                 lost.is_empty(),
                 "{label} at {width}x{height} loses {lost:?}"

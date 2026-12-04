@@ -105,7 +105,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `eq-band-step-gen2` | MVX2U Gen 2 | fake | The same on the Gen 2, which steps 0.5 dB |
 | `eq-tone-steps` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake | Tone steps 10% between 100% Dark and 100% Bright and sends TONE; `f` doesn't touch it |
 | `mv6-gen2-tone-mode` | MV6 Gen 2 | fake, demo | Tone Mode switches between Simple (Tone slider) and Advanced (5-band EQ) and sends TONE_MODE |
-| `mv7-lock-eq-compressor` | MV7 | fake | Config Lock sends `lock on`/`off`; the EQ preset cycles four values (`setBlock 31`); the Compressor cycles four values (`setBlock 19`) |
+| `mv7-lock-eq-compressor` | MV7 | fake | Config Lock sends `lock on`/`off`; the EQ preset cycles four values (`setBlock 31`) and fits at 80x24; the Compressor cycles four values (`setBlock 19`) |
 
 ## Dynamics, Reverb and LED
 
