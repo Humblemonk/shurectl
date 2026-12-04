@@ -349,11 +349,6 @@ impl PresetSlot {
         load_saved(&mut state.led_night_mode, self.led_night_mode);
     }
 
-    /// The preset's gain formatted the same way as everywhere else in the UI.
-    fn gain_str(&self) -> String {
-        format_gain(gain_db_to_tenths(self.gain_db))
-    }
-
     /// `"<label> on"` / `"<label> off"`, or nothing when the preset didn't save it.
     fn on_off(label: &str, saved: Option<bool>) -> Option<String> {
         saved.map(|on| format!("{label} {}", if on { "on" } else { "off" }))
@@ -366,13 +361,13 @@ impl PresetSlot {
         })
     }
 
-    /// `"Tone: 20% Bright"`, or nothing when the preset didn't save it.
-    fn tone_part(&self) -> Option<String> {
-        self.tone.map(|tone| match tone {
+    /// `"Tone: 20% Bright"`, formatted from a fitted tone value.
+    fn tone_part(tone: i8) -> String {
+        match tone {
             0 => "Tone: Natural".to_string(),
             t if t > 0 => format!("Tone: {}% Bright", i32::from(t) * 10),
             t => format!("Tone: {}% Dark", (i32::from(t) * 10).abs()),
-        })
+        }
     }
 
     fn compressor_part(&self) -> Option<String> {
@@ -381,18 +376,24 @@ impl PresetSlot {
     }
 
     /// One-line summary of the key settings for display in the TUI. A setting
-    /// the preset didn't save (saved on another model) is left out.
+    /// the preset didn't save (saved on another model) is left out, and values
+    /// are fitted to `model` the same way a load fits them
+    /// (`apply_preset_to_state()`).
     ///
     /// The model is needed because models have different configurable fields —
     /// showing phantom power on an MV6 (or reverb on an MVX2U) would be
     /// misleading.
     pub fn summary(&self, model: DeviceModel) -> String {
-        let auto = InputMode::from(self.mode) == InputMode::Auto;
+        let mut fitted = DeviceState::default();
+        apply_preset_to_state(self, &mut fitted, model);
+
+        let auto = fitted.mode == InputMode::Auto;
         let mode = Some(if auto { "Auto" } else { "Manual" }.to_string());
-        let gain = Some(self.gain_str());
+        let gain = Some(format_gain(fitted.gain_tenths));
         let phantom = Self::on_off("48V", self.phantom_power);
         let denoiser = Self::on_off("Denoiser", self.denoiser_enabled);
         let popper = Self::on_off("Popper", self.popper_stopper_enabled);
+        let tone_part = self.tone.is_some().then(|| Self::tone_part(fitted.tone));
         let parts = match model {
             DeviceModel::Mv6Gen2 => {
                 // Auto shows the Auto Level settings in place of the unused gain.
@@ -409,16 +410,16 @@ impl PresetSlot {
                     vec![gain]
                 };
                 let denoiser = match (self.denoiser_enabled, self.denoiser_level) {
-                    (Some(true), Some(level)) => Some(format!("Denoiser {level}%")),
+                    (Some(true), Some(_)) => Some(format!("Denoiser {}%", fitted.denoiser_level)),
                     _ => denoiser,
                 };
                 let tone = match self.tone_advanced {
                     Some(true) => Some("Tone: 5-band EQ".to_string()),
-                    Some(false) | None => self.tone_part(),
+                    Some(false) | None => tone_part,
                 };
                 [level, vec![denoiser, popper, self.hpf_part(), tone]].concat()
             }
-            DeviceModel::Mv6 => vec![gain, denoiser, popper, self.hpf_part(), self.tone_part()],
+            DeviceModel::Mv6 => vec![gain, denoiser, popper, self.hpf_part(), tone_part],
             DeviceModel::Mv7 if auto => vec![
                 mode,
                 self.auto_position
@@ -435,24 +436,20 @@ impl PresetSlot {
             DeviceModel::Mv7Plus => {
                 let reverb = self.reverb_on_output.map(|on| {
                     match (on, self.reverb_type, self.reverb_intensity) {
-                        (true, Some(kind), Some(intensity)) => {
-                            format!("Reverb: {} {intensity}%", ReverbType::from(kind))
+                        (true, Some(_), Some(_)) => {
+                            format!(
+                                "Reverb: {} {}%",
+                                fitted.reverb_type, fitted.reverb_intensity
+                            )
                         }
                         (true, _, _) => "Reverb: on".to_string(),
                         (false, _, _) => "Reverb: off".to_string(),
                     }
                 });
-                vec![
-                    gain,
-                    denoiser,
-                    popper,
-                    self.hpf_part(),
-                    self.tone_part(),
-                    reverb,
-                ]
+                vec![gain, denoiser, popper, self.hpf_part(), tone_part, reverb]
             }
             DeviceModel::Mvx2uGen2 if auto => {
-                vec![mode, phantom, denoiser, popper, self.tone_part()]
+                vec![mode, phantom, denoiser, popper, tone_part]
             }
             DeviceModel::Mvx2uGen2 => vec![
                 mode,
@@ -1671,5 +1668,113 @@ mod tests {
         assert_eq!(state.tone, 10);
         assert_eq!(state.eq_bands[0].gain_db, 60);
         assert_eq!(state.eq_bands[1].gain_db, -80);
+    }
+
+    #[test]
+    fn summary_clamps_and_snaps_cross_model_gain() {
+        // A 60 dB MVX2U preset clamps to 36 dB on 36 dB models.
+        let high = PresetSlot {
+            name: String::from("High"),
+            mode: SerInputMode::Manual,
+            gain_db: 60.0,
+            ..PresetSlot::default()
+        };
+        for (model, expected) in [
+            (DeviceModel::Mvx2u, "60 dB"),
+            (DeviceModel::Mvx2uGen2, "60 dB"),
+            (DeviceModel::Mv6, "36 dB"),
+            (DeviceModel::Mv6Gen2, "36 dB"),
+            (DeviceModel::Mv7, "36 dB"),
+            (DeviceModel::Mv7Plus, "36 dB"),
+        ] {
+            let s = high.summary(model);
+            assert!(
+                s.contains(expected),
+                "{model:?}: expected {expected} in {s}"
+            );
+        }
+
+        // An MV7 19.5 dB preset snaps down to 19 dB on whole-dB models.
+        let half_db = PresetSlot {
+            gain_db: 19.5,
+            ..high.clone()
+        };
+        for (model, expected) in [
+            (DeviceModel::Mv7, "19.5 dB"),
+            (DeviceModel::Mvx2u, "19 dB"),
+            (DeviceModel::Mvx2uGen2, "19 dB"),
+            (DeviceModel::Mv6, "19 dB"),
+            (DeviceModel::Mv6Gen2, "19 dB"),
+            (DeviceModel::Mv7Plus, "19 dB"),
+        ] {
+            let s = half_db.summary(model);
+            assert!(
+                s.contains(expected),
+                "{model:?}: expected {expected} in {s}"
+            );
+        }
+
+        // A whole-dB 20 dB preset snaps down to the MV7's 1.5 dB grid (19.5 dB).
+        let whole_db = PresetSlot {
+            gain_db: 20.0,
+            ..high
+        };
+        assert!(
+            whole_db.summary(DeviceModel::Mv7).contains("19.5 dB"),
+            "{}",
+            whole_db.summary(DeviceModel::Mv7)
+        );
+    }
+
+    #[test]
+    fn summary_clamps_hand_edited_values() {
+        let mut slot = PresetSlot {
+            name: String::from("Hand-edited"),
+            mode: SerInputMode::Manual,
+            gain_db: 999.0,
+            tone: Some(99),
+            denoiser_enabled: Some(true),
+            denoiser_level: Some(250),
+            reverb_on_output: Some(true),
+            reverb_type: Some(SerReverbType::Hall),
+            reverb_intensity: Some(250),
+            ..PresetSlot::default()
+        };
+
+        assert_eq!(
+            slot.summary(DeviceModel::Mv7Plus),
+            "36 dB · Denoiser on · Tone: 100% Bright · Reverb: Hall 100%"
+        );
+        assert_eq!(
+            slot.summary(DeviceModel::Mv6Gen2),
+            "36 dB · Denoiser 100% · Tone: 100% Bright"
+        );
+        assert_eq!(
+            slot.summary(DeviceModel::Mv6),
+            "36 dB · Denoiser on · Tone: 100% Bright"
+        );
+        assert_eq!(
+            slot.summary(DeviceModel::Mvx2uGen2),
+            "Manual · 60 dB · Denoiser on"
+        );
+
+        // Lower bounds and Auto mode Tone on MVX2U Gen 2.
+        slot.gain_db = -10.0;
+        slot.tone = Some(-128);
+        slot.denoiser_level = Some(0);
+        slot.reverb_intensity = Some(0);
+        assert_eq!(
+            slot.summary(DeviceModel::Mv6Gen2),
+            "0 dB · Denoiser 1% · Tone: 100% Dark"
+        );
+        assert_eq!(
+            slot.summary(DeviceModel::Mv7Plus),
+            "0 dB · Denoiser on · Tone: 100% Dark · Reverb: Hall 0%"
+        );
+        slot.mode = SerInputMode::Auto;
+        assert_eq!(
+            slot.summary(DeviceModel::Mvx2uGen2),
+            "Auto · Denoiser on · Tone: 100% Dark"
+        );
     }
 }
