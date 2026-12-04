@@ -418,6 +418,7 @@ impl Harness {
                     }
                     _ => bail!("\"latest_firmware\" takes a version such as \"1.3.0\", or null"),
                 };
+                self.app.settle_firmware();
                 self.draw()
             }
             other => bail!("unknown line \"{other}\""),
@@ -1353,6 +1354,42 @@ mod tests {
             r#"{"expect": {"tabb": "Main"}}"#,
         ] {
             assert_eq!(harness.handle_line(line, 1)["ok"], false, "{line}");
+        }
+    }
+
+    #[test]
+    fn clearing_latest_firmware_settles_notice_and_focus() {
+        for model in [DeviceModel::Mvx2uGen2, DeviceModel::Mv6] {
+            for clear in [
+                r#"{"latest_firmware": null}"#,
+                r#"{"latest_firmware": "1.2.0"}"#,
+            ] {
+                let mut harness = Harness::new(model, true).expect("harness");
+                let replies = run(
+                    &mut harness,
+                    &[
+                        r#"{"device": {"firmware": "1.2.0.6"}}"#,
+                        r#"{"key": "r"}"#,
+                        r#"{"latest_firmware": "1.3.0"}"#,
+                        r#"{"click_on": "Info"}"#,
+                        r#"{"click_on": "Firmware     :"}"#,
+                        r#"{"key": "Enter"}"#,
+                        r#"{"expect": {"focus": "Firmware", "firmware_notice": true}}"#,
+                        clear,
+                        r#"{"expect": {"focus": "DeviceName", "firmware_notice": false}}"#,
+                    ],
+                );
+                assert_ok(&replies);
+                assert!(!harness.app.firmware_notice_visible);
+                let reopened = run(
+                    &mut harness,
+                    &[
+                        r#"{"latest_firmware": "1.3.0"}"#,
+                        r#"{"expect": {"focus": "DeviceName", "firmware_notice": false}}"#,
+                    ],
+                );
+                assert_ok(&reopened);
+            }
         }
     }
 }
