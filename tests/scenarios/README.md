@@ -70,7 +70,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `gain-adjust` | all but MV7 | fake | ←/→ step gain by 1 dB and send GAIN |
 | `gain-limits-60db` | MVX2U, MVX2U Gen 2 | fake | Gain clamps at 0 and 60 dB |
 | `gain-limits-36db` | MV6, MV6 Gen 2, MV7, MV7+ | fake | Gain clamps at 0 and 36 dB |
-| `gain-lock-blocks-gain` | MV6, MV6 Gen 2, MVX2U Gen 2 | fake | Gain Lock sends GAIN_LOCK and shows LOCKED; ←/→ on Gain then send nothing |
+| `gain-lock-blocks-gain` | MV6, MV6 Gen 2, MVX2U Gen 2 | fake | Gain Lock sends GAIN_LOCK and shows LOCKED; ←/→ on Gain then send nothing and report why in the status bar |
 | `monitor-mix-adjust` | all | fake, demo | Monitor Mix (Mic Level on some models) moves 1% per press and clamps at 0 and 100% |
 | `monitor-mix-packets` | MVX2U | fake, demo | The Gen 1 slider sends MONITOR_MIX |
 | `monitor-mic-playback-levels` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake, demo | Mic Level and Playback Level are separate controls that send MIC_LEVEL and PLAYBACK_LEVEL |

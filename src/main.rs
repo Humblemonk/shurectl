@@ -1578,6 +1578,10 @@ fn apply_action(
         app.report_unavailable_playback();
         return;
     }
+    if matches!(action, DeviceAction::SetGain(_)) && app.gain_locked() {
+        app.report_gain_locked();
+        return;
+    }
     let mode_before = app.device_state.mode;
     let result = match &action {
         DeviceAction::Refresh => refresh(app, device),

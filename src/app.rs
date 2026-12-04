@@ -367,6 +367,18 @@ impl App {
         self.set_err(unavailable("Playback Level"));
     }
 
+    /// Refuse a Gain change while Gain Lock is on, and say why: first a
+    /// disconnected or unread device, as for any other write.
+    pub fn report_gain_locked(&mut self) {
+        if self.shown_disconnected() {
+            self.set_err(self.disconnected_refusal());
+        } else if self.state_unread {
+            self.set_err(STATE_UNREAD_HINT);
+        } else {
+            self.set_err("Gain is locked — turn Gain Lock off first.");
+        }
+    }
+
     /// Refuse a Limiter change while its state is unread (only the MV7's
     /// optional read leaves it so), and say why, as for the Mute Button.
     pub fn report_unavailable_limiter(&mut self) {
@@ -1409,6 +1421,7 @@ impl App {
         match self.focus {
             Focus::Gain => {
                 if self.gain_locked() {
+                    self.report_gain_locked();
                     return None;
                 }
                 let step = i32::from(self.device_model.gain_step_tenths());
@@ -2609,6 +2622,77 @@ mod tests {
             app.adjust_focused(1),
             Some(DeviceAction::SetGain(360))
         ));
+    }
+
+    #[test]
+    fn adjust_gain_while_gain_locked_refuses_with_reason() {
+        for model in [
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+        ] {
+            let mut app = App {
+                device_model: model,
+                focus: Focus::Gain,
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.device_state.gain_tenths = 240;
+            app.device_state.mv6_gain_locked = true;
+            app.set_ok("Mute → OFF");
+
+            for delta in [-1, 1] {
+                assert!(app.adjust_focused(delta).is_none(), "{model:?}");
+                assert_eq!(app.device_state.gain_tenths, 240, "{model:?}");
+                assert!(app.status_is_error, "{model:?}");
+                assert_eq!(
+                    app.status_message, "Gain is locked — turn Gain Lock off first.",
+                    "{model:?}"
+                );
+            }
+
+            // Demo mode is not "disconnected", so it reports Gain Lock too.
+            app.demo_mode = true;
+            app.device_connected = false;
+            app.set_ok("Mute → OFF");
+            assert!(app.adjust_focused(1).is_none(), "{model:?} demo");
+            assert!(app.status_is_error, "{model:?} demo");
+            assert_eq!(
+                app.status_message, "Gain is locked — turn Gain Lock off first.",
+                "{model:?} demo"
+            );
+
+            // Disconnected and unread take priority over Gain Lock, as for any other write.
+            app.demo_mode = false;
+            assert!(app.adjust_focused(1).is_none(), "{model:?} disconnected");
+            assert!(app.status_is_error, "{model:?} disconnected");
+            assert_eq!(app.status_message, app.disconnected_refusal(), "{model:?}");
+
+            app.device_connected = true;
+            app.state_unread = true;
+            assert!(app.adjust_focused(1).is_none(), "{model:?} unread");
+            assert!(app.status_is_error, "{model:?} unread");
+            assert_eq!(app.status_message, STATE_UNREAD_HINT, "{model:?}");
+        }
+
+        // Models without Gain Lock ignore a stale lock flag and still step Gain.
+        for model in [DeviceModel::Mvx2u, DeviceModel::Mv7, DeviceModel::Mv7Plus] {
+            let mut app = App {
+                device_model: model,
+                focus: Focus::Gain,
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.device_state.gain_tenths = 240;
+            app.device_state.mv6_gain_locked = true;
+            app.set_ok("Mute → OFF");
+
+            assert!(matches!(
+                app.adjust_focused(1),
+                Some(DeviceAction::SetGain(_))
+            ));
+            assert!(!app.status_is_error, "{model:?}");
+        }
     }
 
     #[test]
