@@ -1578,7 +1578,6 @@ fn apply_action(
         app.report_unavailable_playback();
         return;
     }
-    let mode_before = app.device_state.mode;
     let result = match &action {
         DeviceAction::Refresh => refresh(app, device),
         DeviceAction::Reconnect => reconnect(app, device, Reopen::Replugged),
@@ -1975,9 +1974,9 @@ fn apply_action(
         }
     }
 
-    // A readback, a preset or an undone write may have changed the mode under
-    // the current tab.
-    app.settle_focus(mode_before);
+    // A readback, a preset or an undone write may have hidden the focused
+    // control or locked the current tab.
+    app.settle_focus();
 }
 
 /// What an action does, which decides whether it may run before the device's
@@ -2846,7 +2845,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             // The other values came from before the failed readback, so only
             // the mode, which caused it, is announced.
             app.state_unread = true;
-            app.settle_focus(mode_before);
+            app.settle_focus();
             app.set_err(format!(
                 "{} (changed on the device). {e}. {STATE_UNREAD_HINT}",
                 mode_line(app.device_state.mode)
@@ -2860,7 +2859,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         // read mute alone. The hint goes first, to fit an 80-column bar.
         debug_assert!(app.state_unread);
         let muted = if state.muted { "ON" } else { "OFF" };
-        app.settle_focus(mode_before);
+        app.settle_focus();
         app.set_err(format!("{} Mute read: {muted}.", unread_hint(app)));
         return Some(live);
     }
@@ -2892,7 +2891,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             }
         }
     }
-    app.settle_focus(mode_before);
+    app.settle_focus();
     if !changed.is_empty() {
         app.set_ok(format!("{} (changed on the device)", changed.join(", ")));
         note_unread(app);

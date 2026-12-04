@@ -614,26 +614,18 @@ impl App {
     }
 
     /// Keep the view valid after the device state changed underneath it, such as
-    /// a refresh that finds the mode switched. Leave a tab that is now locked, and
-    /// re-pick focus when the mode changed on a tab whose controls depend on it
-    /// and the focused one is gone, or when the EQ tab swapped the Tone slider
-    /// for the bands (MV6 Gen 2 tone mode). Without this, ←/→ would still adjust
-    /// controls no longer on screen. The Presets tab keeps its focus, so loading
-    /// a preset leaves you on its slot.
-    pub fn settle_focus(&mut self, mode_before: InputMode) {
+    /// a refresh that finds the mode, tone mode or LED theme changed. Leave a
+    /// tab that is now locked, and re-pick focus whenever the focused control is
+    /// no longer in the active tab's focus ring. Without this, ←/→ would still
+    /// adjust controls no longer on screen. Controls that are still shown keep
+    /// focus, so a mode switched elsewhere leaves Mute focused and loading a
+    /// preset leaves you on its slot.
+    pub fn settle_focus(&mut self) {
         self.settle_firmware();
-        let eq_focus_hidden = match self.focus {
-            Focus::Tone => self.eq_bands_shown(),
-            Focus::EqBandSelect | Focus::EqGain(_) => !self.eq_bands_shown(),
-            _ => false,
-        };
         if self.is_tab_locked(self.active_tab) {
             self.active_tab = Tab::Main;
             self.reset_focus_for_tab();
-        } else if (self.device_state.mode != mode_before
-            && matches!(self.active_tab, Tab::Main | Tab::Eq | Tab::Dynamics))
-            || (self.active_tab == Tab::Eq && eq_focus_hidden)
-        {
+        } else {
             // A control the tab still shows keeps focus, so after a mode
             // switched elsewhere, Enter meant for Mute doesn't toggle Mode.
             let kept = self.focus;
@@ -751,6 +743,10 @@ impl App {
     }
 
     fn reset_focus_for_tab(&mut self) {
+        if self.settings_never_read {
+            self.focus = Focus::Mute;
+            return;
+        }
         self.focus = match (self.active_tab, self.device_model) {
             (Tab::Main, DeviceModel::Mv6 | DeviceModel::Mv6Gen2) => match self.device_state.mode {
                 InputMode::Manual => Focus::Gain,
@@ -2169,11 +2165,11 @@ mod tests {
         let mut app = info_with_update(DeviceModel::Mv7Plus);
         app.focus = Focus::Firmware;
         app.firmware_notice_visible = true;
-        app.settle_focus(app.device_state.mode);
+        app.settle_focus();
         assert_eq!(app.focus, Focus::Firmware, "nothing changed");
         assert!(app.firmware_notice_open());
         app.device_state.firmware_version = "1.3.0.4".into();
-        app.settle_focus(app.device_state.mode);
+        app.settle_focus();
         assert_eq!(app.focus, Focus::DeviceName);
         assert!(!app.firmware_notice_visible);
     }
@@ -2491,7 +2487,7 @@ mod tests {
         // A refresh that finds Simple while a band is focused re-picks focus.
         app.focus = Focus::EqGain(0);
         app.device_state.tone_advanced = false;
-        app.settle_focus(app.device_state.mode);
+        app.settle_focus();
         assert_eq!(app.focus, Focus::ToneMode);
         assert!(!app.is_tab_locked(Tab::Eq));
     }
@@ -3141,7 +3137,7 @@ mod tests {
             },
             ..App::default()
         };
-        app.settle_focus(InputMode::Manual);
+        app.settle_focus();
         assert_eq!(app.active_tab, Tab::Main);
         assert_eq!(app.focus, Focus::Mode);
         assert!(app.adjust_focused(1).is_none());
@@ -3159,7 +3155,7 @@ mod tests {
             },
             ..App::default()
         };
-        app.settle_focus(InputMode::Manual);
+        app.settle_focus();
         assert_eq!(app.active_tab, Tab::Main);
         assert_eq!(app.focus, Focus::Mode);
     }
@@ -3175,14 +3171,69 @@ mod tests {
             },
             ..App::default()
         };
-        app.settle_focus(InputMode::Manual);
+        app.settle_focus();
         assert_eq!(app.focus, Focus::MonitorMix);
 
         app.active_tab = Tab::Presets;
         app.focus = Focus::PresetActions(2);
         app.device_state.mode = InputMode::Auto;
-        app.settle_focus(InputMode::Manual);
+        app.settle_focus();
         assert_eq!(app.focus, Focus::PresetActions(2));
+    }
+
+    /// A refresh on the MV7+ LED tab can hide the Custom RGB sliders (Pulsing
+    /// theme is write-only and defaults to Shure, or behavior/theme changed
+    /// elsewhere). Focus must move onto a visible control so ←/→ cannot write
+    /// to a hidden slider, while controls that stay visible keep focus.
+    #[test]
+    fn settle_focus_moves_off_hidden_led_rgb_sliders() {
+        let mut app = App {
+            device_model: DeviceModel::Mv7Plus,
+            active_tab: Tab::Led,
+            focus: Focus::LedPulsingR,
+            device_state: DeviceState {
+                led_behavior: LedBehavior::Pulsing,
+                led_pulsing_theme: LedPulsingTheme::Shure,
+                ..DeviceState::default()
+            },
+            ..App::default()
+        };
+        app.settle_focus();
+        assert_eq!(app.focus, Focus::LedBehavior);
+        assert!(app.adjust_focused(1).is_none());
+
+        // Solid Custom slider hidden when theme reads back as Shure.
+        app.device_state.led_behavior = LedBehavior::Solid;
+        app.device_state.led_solid_theme = LedSolidTheme::Shure;
+        app.focus = Focus::LedSolidG;
+        app.settle_focus();
+        assert_eq!(app.focus, Focus::LedBehavior);
+
+        // Solid Custom slider hidden when behavior changed to Live (even Custom).
+        app.device_state.led_behavior = LedBehavior::Live;
+        app.device_state.led_live_theme = LedLiveTheme::Custom;
+        app.focus = Focus::LedSolidR;
+        app.settle_focus();
+        assert_eq!(app.focus, Focus::LedBehavior);
+
+        // Live Custom slider hidden when theme changed away from Custom.
+        app.device_state.led_live_theme = LedLiveTheme::Default;
+        app.focus = Focus::LedLiveInteriorB;
+        app.settle_focus();
+        assert_eq!(app.focus, Focus::LedBehavior);
+
+        // A slider that is still shown keeps focus.
+        app.device_state.led_behavior = LedBehavior::Solid;
+        app.device_state.led_solid_theme = LedSolidTheme::Custom;
+        app.focus = Focus::LedSolidB;
+        app.settle_focus();
+        assert_eq!(app.focus, Focus::LedSolidB);
+
+        // Theme itself is always visible and keeps focus.
+        app.device_state.led_solid_theme = LedSolidTheme::Shure;
+        app.focus = Focus::LedTheme;
+        app.settle_focus();
+        assert_eq!(app.focus, Focus::LedTheme);
     }
 
     #[test]
