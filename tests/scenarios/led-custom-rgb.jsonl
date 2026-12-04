@@ -16,6 +16,8 @@
 {"key": "Down", "repeat": 2}
 {"key": "Right", "repeat": 10}
 {"expect": {"focus": "LedPulsingB", "state": {"led_pulsing_rgb": [17, 63, 255]}}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"led_pulsing_rgb": [17, 63, 255]}}}
 {"key": "Down"}
 {"expect": {"focus": "LedBehavior"}}
 {"key": "Down", "repeat": 2}

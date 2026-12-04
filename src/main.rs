@@ -846,14 +846,17 @@ struct PendingScroll {
     before: protocol::DeviceState,
 }
 
-/// Write the pending wheel adjustment, if any.
+/// Write the pending wheel adjustment, if any changed the state from before the
+/// burst.
 fn flush_scroll(
     app: &mut App,
     device: &mut Option<ShureDevice>,
     loop_state: &mut LoopState,
     now: Instant,
 ) {
-    if let Some(pending) = loop_state.pending_scroll.take() {
+    if let Some(pending) = loop_state.pending_scroll.take()
+        && app.device_state != pending.before
+    {
         send_from_tui(
             app,
             device,
@@ -3926,6 +3929,138 @@ mod tests {
             .state;
         assert!(!mic.muted);
         assert_eq!(mic.gain_tenths, 255);
+    }
+
+    /// Wheel ticks against a clamped bound send no traffic, a burst that hits
+    /// the ceiling and keeps scrolling still writes the ceiling once, and a
+    /// burst that scrolls away and back to its starting value sends nothing.
+    #[test]
+    fn clamped_and_roundtrip_wheel_bursts_send_no_redundant_traffic() {
+        let model = DeviceModel::Mv6;
+        let fake = FakeDevice::new(model);
+        let mut device = Some(fake.open());
+        let mut app = App {
+            device_model: model,
+            ..App::default()
+        };
+        load_initial_state(&mut app, device.as_ref());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).expect("terminal");
+        let mut hits = mouse::HitMap::default();
+        terminal
+            .draw(|frame| hits = ui::draw(frame, &app))
+            .expect("draw");
+        let (area, _) = hits
+            .regions()
+            .iter()
+            .find(|(_, target)| *target == mouse::Target::Control(app::Focus::Gain))
+            .expect("Gain drawn");
+        let wheel = |kind| {
+            Some(Event::Mouse(MouseEvent {
+                kind,
+                column: area.x,
+                row: area.y,
+                modifiers: KeyModifiers::NONE,
+            }))
+        };
+        let now = Instant::now();
+        let mut loop_state = LoopState::new(now);
+
+        // Burst from 24 dB past the 36 dB ceiling: the extra clamped ticks
+        // keep the pending 36 dB write, which flushes once on an idle pass.
+        for _ in 0..15 {
+            step(
+                &mut app,
+                &mut device,
+                &hits,
+                true,
+                wheel(MouseEventKind::ScrollUp),
+                now,
+                &mut loop_state,
+            );
+        }
+        assert_eq!(app.device_state.gain_tenths, 360);
+        assert!(loop_state.pending_scroll.is_some());
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            None,
+            now,
+            &mut loop_state,
+        );
+        assert!(loop_state.pending_scroll.is_none());
+        let mic = device
+            .as_ref()
+            .expect("device")
+            .get_state()
+            .expect("readback")
+            .state;
+        assert_eq!(mic.gain_tenths, 360);
+
+        // Further wheel ticks at the ceiling send zero packets (no poll, no SET).
+        let before = fake.log_len();
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            wheel(MouseEventKind::ScrollUp),
+            now,
+            &mut loop_state,
+        );
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            None,
+            now,
+            &mut loop_state,
+        );
+        assert!(
+            fake.log_since(before).is_empty(),
+            "clamped wheel tick sent packets: {:?}",
+            fake.log_since(before)
+        );
+
+        // Scrolling down and straight back up in one burst leaves net change 0
+        // and sends nothing on flush.
+        let before = fake.log_len();
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            wheel(MouseEventKind::ScrollDown),
+            now,
+            &mut loop_state,
+        );
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            wheel(MouseEventKind::ScrollUp),
+            now,
+            &mut loop_state,
+        );
+        step(
+            &mut app,
+            &mut device,
+            &hits,
+            true,
+            None,
+            now,
+            &mut loop_state,
+        );
+        assert_eq!(app.device_state.gain_tenths, 360);
+        assert!(
+            fake.log_since(before).is_empty(),
+            "roundtrip wheel burst sent packets: {:?}",
+            fake.log_since(before)
+        );
     }
 
     /// An MV7 slower than the live poll's 200 ms a line still gets its step:
