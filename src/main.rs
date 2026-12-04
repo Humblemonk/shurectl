@@ -1471,46 +1471,44 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                 app.editing_preset_index = i;
                 return None;
             }
-            // Neither can go until the settings are read (`reads_no_state()`),
-            // nor while the device is shown disconnected
-            // (`refused_while_disconnected()`), so don't start one only to
-            // refuse it at the end, losing what was typed.
-            if matches!(app.focus, app::Focus::DeviceName | app::Focus::FactoryReset) {
-                if app.shown_disconnected() {
-                    app.set_err(app.disconnected_refusal());
+            match app.focus {
+                // On models without the control (such as the MV7's inert Info
+                // focus), Enter and Space do nothing in any connection state.
+                app::Focus::DeviceName if !app.device_model.has_device_rename() => return None,
+                app::Focus::FactoryReset if !app.supports_factory_reset() => return None,
+                app::Focus::DeviceName | app::Focus::FactoryReset => {
+                    // Neither can go until the settings are read (`reads_no_state()`),
+                    // nor while the device is shown disconnected
+                    // (`refused_while_disconnected()`), so don't start one only to
+                    // refuse it at the end, losing what was typed.
+                    if app.shown_disconnected() {
+                        app.set_err(app.disconnected_refusal());
+                        return None;
+                    }
+                    if app.state_unread {
+                        app.set_err(STATE_UNREAD_HINT);
+                        return None;
+                    }
+                    if app.focus == app::Focus::DeviceName {
+                        // An independent draft, so cancelling never changes the name.
+                        app.name_draft = match app.device_state.device_name.as_str() {
+                            "Unknown" => String::new(),
+                            name => name.to_string(),
+                        };
+                        app.editing_device_name = true;
+                    } else {
+                        app.confirming_factory_reset = true;
+                        app.set_err(
+                            "! Erase all device settings? Enter confirms, any other key cancels.",
+                        );
+                    }
                     return None;
                 }
-                if app.state_unread {
-                    app.set_err(STATE_UNREAD_HINT);
+                app::Focus::Firmware => {
+                    app.firmware_notice_visible = app.firmware_update().is_some();
                     return None;
                 }
-            }
-            if app.focus == app::Focus::DeviceName {
-                // Only focusable on models that support renaming.
-                if app.device_model.has_device_rename() {
-                    // An independent draft, so cancelling never changes the name.
-                    app.name_draft = match app.device_state.device_name.as_str() {
-                        "Unknown" => String::new(),
-                        name => name.to_string(),
-                    };
-                    app.editing_device_name = true;
-                }
-                return None;
-            }
-            if app.focus == app::Focus::Firmware {
-                app.firmware_notice_visible = app.firmware_update().is_some();
-                return None;
-            }
-            if app.focus == app::Focus::FactoryReset {
-                // The button is only drawn where a reset exists; on other models
-                // Enter on the Info tab does nothing.
-                if app.supports_factory_reset() {
-                    app.confirming_factory_reset = true;
-                    app.set_err(
-                        "! Erase all device settings? Enter confirms, any other key cancels.",
-                    );
-                }
-                return None;
+                _ => {}
             }
             app.toggle_focused()
         }
@@ -5217,6 +5215,72 @@ mod tests {
         let mut app = device_name_focused(DeviceModel::Mv7, "Studio");
         assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
         assert!(!app.editing_device_name);
+    }
+
+    /// Unsupported Info controls (notably the MV7's inert `FactoryReset`
+    /// placeholder) stay a quiet no-op on Enter and Space in every connection
+    /// state, never overwriting the status with a disconnected or unread error.
+    #[test]
+    fn unsupported_info_controls_ignore_enter_and_space_in_every_connection_state() {
+        for model in [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7,
+            DeviceModel::Mv7Plus,
+        ] {
+            for (focus, supported) in [
+                (app::Focus::DeviceName, model.has_device_rename()),
+                (
+                    app::Focus::FactoryReset,
+                    App {
+                        device_model: model,
+                        ..App::default()
+                    }
+                    .supports_factory_reset(),
+                ),
+            ] {
+                for (connected, unread, expected_err) in [
+                    (false, false, Some("Nothing sent:")),
+                    (true, true, Some(STATE_UNREAD_HINT)),
+                    (false, true, Some("Nothing sent:")),
+                ] {
+                    for key in [KeyCode::Enter, KeyCode::Char(' ')] {
+                        let mut app = App {
+                            device_model: model,
+                            active_tab: app::Tab::Info,
+                            focus,
+                            device_connected: connected,
+                            state_unread: unread,
+                            ..App::default()
+                        };
+                        app.set_ok("Ready");
+                        assert!(handle_key(&mut app, key, KeyModifiers::NONE).is_none());
+                        assert!(
+                            !app.editing_device_name && !app.confirming_factory_reset,
+                            "{model:?} {focus:?} {key:?}"
+                        );
+                        if supported {
+                            assert!(app.status_is_error, "{model:?} {focus:?} {key:?}");
+                            if let Some(substr) = expected_err {
+                                assert!(
+                                    app.status_message.contains(substr),
+                                    "{model:?} {focus:?} {key:?}: {}",
+                                    app.status_message
+                                );
+                            }
+                        } else {
+                            assert!(
+                                !app.status_is_error && app.status_message == "Ready",
+                                "{model:?} {focus:?} {key:?}: {}",
+                                app.status_message
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
