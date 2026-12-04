@@ -2721,6 +2721,11 @@ fn forget_on_loss(app: &mut App) {
     app.reopen_failing = false;
     app.device_state.muted = false;
     app.mute_unconfirmed = true;
+    // Pending confirmations can't fire while disconnected and must not stay
+    // armed across an automatic reconnect, where the status bar no longer
+    // warns and the reconnected device's settings may have changed.
+    app.confirming_factory_reset = false;
+    app.confirming_preset_load = None;
     // It may be being updated (the notice says to connect it to a phone): no
     // update shows now, so the notice closes, or it would reopen by itself
     // at the reconnect, and focus leaves the Firmware row.
@@ -2846,6 +2851,10 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             // The other values came from before the failed readback, so only
             // the mode, which caused it, is announced.
             app.state_unread = true;
+            // Neither confirmation can act while the settings are unread, and
+            // leaving one open would eat the `r` meant to retry.
+            app.confirming_factory_reset = false;
+            app.confirming_preset_load = None;
             app.settle_focus(mode_before);
             app.set_err(format!(
                 "{} (changed on the device). {e}. {STATE_UNREAD_HINT}",
@@ -4852,6 +4861,51 @@ mod tests {
             );
             assert!(app.status_message.contains(STATE_UNREAD_HINT), "{focus:?}");
         }
+    }
+
+    #[test]
+    fn losing_the_device_or_mode_readback_clears_pending_confirmations() {
+        let mut app = App {
+            device_model: DeviceModel::Mv7Plus,
+            device_connected: true,
+            confirming_factory_reset: true,
+            confirming_preset_load: Some(0),
+            editing_device_name: true,
+            name_draft: "Studio".into(),
+            ..App::default()
+        };
+        forget_on_loss(&mut app);
+        assert!(!app.device_connected);
+        assert!(!app.confirming_factory_reset);
+        assert_eq!(app.confirming_preset_load, None);
+        // Name drafts intentionally survive disconnect so the user can commit
+        // once the device reconnects.
+        assert!(app.editing_device_name);
+        assert_eq!(app.name_draft, "Studio");
+
+        // A mode switch seen by the live poll whose re-read fails marks the
+        // settings unread; neither confirmation stays open to block `r`.
+        let fake = FakeDevice::with_state(
+            DeviceModel::Mv7Plus,
+            DeviceState {
+                mode: InputMode::Auto,
+                ..FakeDevice::seed_state(DeviceModel::Mv7Plus)
+            },
+        );
+        let device = Some(fake.open());
+        let mut app = App {
+            device_model: DeviceModel::Mv7Plus,
+            device_connected: true,
+            confirming_factory_reset: true,
+            confirming_preset_load: Some(0),
+            ..App::default()
+        };
+        app.device_state.mode = InputMode::Manual;
+        fake.faults_mut(|faults| faults.refused_get = Some("GAIN".into()));
+        let _ = poll_live(&mut app, &device);
+        assert!(app.state_unread);
+        assert!(!app.confirming_factory_reset);
+        assert_eq!(app.confirming_preset_load, None);
     }
 
     #[test]
