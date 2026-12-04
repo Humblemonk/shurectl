@@ -110,6 +110,14 @@ fn alert_block(title: &str, focused: bool, alert: Option<Color>) -> Block<'stati
     }
 }
 
+/// Append `span` to `spans` only when it fits within `width` cells.
+fn push_if_fits<'a>(spans: &mut Vec<Span<'a>>, span: Span<'a>, width: u16) {
+    let used: usize = spans.iter().map(Span::width).sum();
+    if used + span.width() <= usize::from(width) {
+        spans.push(span);
+    }
+}
+
 /// `spans`, then the focused control's key `hint` while `focused`, as long as
 /// the line still fits `width`. A hint that doesn't fit is left out rather than
 /// cut mid-word; the status bar and help list the same keys.
@@ -124,10 +132,12 @@ fn with_colored_hint<'a>(
     color: Color,
     width: u16,
 ) -> Line<'a> {
-    let hint = Span::styled(hint, Style::default().fg(color));
-    let used: usize = spans.iter().map(Span::width).sum();
-    if show && used + hint.width() <= usize::from(width) {
-        spans.push(hint);
+    if show {
+        push_if_fits(
+            &mut spans,
+            Span::styled(hint, Style::default().fg(color)),
+            width,
+        );
     }
     Line::from(spans)
 }
@@ -3537,6 +3547,7 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
                 Focus::Firmware,
             );
         }
+        let inner_width = border.inner(area).width;
         let mut row = vec![
             Span::styled("  Firmware     : ", Style::default().fg(C_DIM)),
             Span::styled(&*ds.firmware_version, focused_style(focused)),
@@ -3555,23 +3566,22 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
             }
             // Focused, the hint takes the room of "in the MOTIV mobile app",
             // which the notice it opens says, so it shows at 80 columns: focus
-            // mustn't rely on the lime value alone.
-            Some(FirmwareStatus::UpdateAvailable(newest)) => row.push(Span::styled(
-                if focused {
-                    format!("  Update {newest} available")
-                } else {
-                    format!("  Update {newest} available in the MOTIV mobile app")
-                },
-                Style::default().fg(C_WARN),
-            )),
+            // mustn't rely on the lime value alone. Unfocused, that suffix is
+            // also left out whole when long versions would clip it.
+            Some(FirmwareStatus::UpdateAvailable(newest)) => {
+                let warn = Style::default().fg(C_WARN);
+                row.push(Span::styled(format!("  Update {newest} available"), warn));
+                if !focused {
+                    push_if_fits(
+                        &mut row,
+                        Span::styled(" in the MOTIV mobile app", warn),
+                        inner_width,
+                    );
+                }
+            }
             None => {}
         }
-        lines.push(with_hint(
-            row,
-            focused,
-            "  [Enter] details",
-            border.inner(area).width,
-        ));
+        lines.push(with_hint(row, focused, "  [Enter] details", inner_width));
     }
 
     lines.push(Line::from(vec![
@@ -4670,6 +4680,59 @@ mod tests {
                     "{model:?} header with {installed}:\n{text}"
                 );
             }
+        }
+    }
+
+    /// Long 4-part hotfix versions (e.g. 1.10.0.21 → 1.10.0.22) drop the
+    /// unfocused "in the MOTIV mobile app" suffix whole rather than clipping
+    /// mid-word at 80x24, and show it again once the terminal is wide enough.
+    #[test]
+    fn info_tab_drops_firmware_app_suffix_whole_when_versions_are_long() {
+        for model in MODELS
+            .into_iter()
+            .filter(|&m| crate::firmware::is_compared(m))
+        {
+            let mut app = App {
+                device_model: model,
+                active_tab: Tab::Info,
+                focus: Focus::DeviceName,
+                device_state: crate::protocol::DeviceState {
+                    firmware_version: "1.10.0.21".into(),
+                    ..crate::protocol::DeviceState::default()
+                },
+                latest_firmware: Some(crate::firmware::newest_for_every_model("1.10.0.22")),
+                ..App::default()
+            };
+            let firmware_row = |app: &App, width: u16| -> String {
+                let (text, _) = render_text(draw, app, width, MIN_SIZE.1);
+                text.lines()
+                    .find(|line| line.contains("Firmware     :"))
+                    .unwrap_or_default()
+                    .trim_matches(['│', ' '])
+                    .to_string()
+            };
+            // At 80 and 81 columns (76 and 77 inner), the 78-col full row
+            // would clip "app"; it drops the suffix whole instead.
+            for width in [MIN_SIZE.0, MIN_SIZE.0 + 1] {
+                assert_eq!(
+                    firmware_row(&app, width),
+                    "Firmware     : 1.10.0.21  Update 1.10.0.22 available",
+                    "{model:?} unfocused at width {width}"
+                );
+            }
+            // At 82 columns (78 inner), the full suffix fits and shows.
+            assert_eq!(
+                firmware_row(&app, MIN_SIZE.0 + 2),
+                "Firmware     : 1.10.0.21  Update 1.10.0.22 available in the MOTIV mobile app",
+                "{model:?} unfocused at width 82"
+            );
+            // Focused at 80 columns, the hint still fits beside the short suffix.
+            app.focus = Focus::Firmware;
+            assert_eq!(
+                firmware_row(&app, MIN_SIZE.0),
+                "Firmware     : 1.10.0.21  Update 1.10.0.22 available  [Enter] details",
+                "{model:?} focused at width 80"
+            );
         }
     }
 

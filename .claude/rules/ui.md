@@ -71,9 +71,11 @@ and 80x24, where Main has 21 content rows and its left column 44 inner columns; 
 Auto Main already uses all 21. Every control, value, warning and click target must show at 80x24.
 Only these may be left out: focus hints, which go through `with_hint()` so they drop whole; the
 status bar's full hint (it falls back to `[?] Help  [q] Quit`); the Info tab's Capabilities
-list; the header's S/N while the firmware update badge shows (the Info tab shows it, and it
-gives way first, so the badge never does); and text whose length the user sets, a saved
-preset's summary line and a long device name in the header. `every_screen_fits_the_min_size` checks the demo states with empty presets, and
+list; the Info tab Firmware row's `"in the MOTIV mobile app"` suffix when long version numbers
+don't leave room for it (the notice opened from the row or `u` still says so); the header's S/N
+while the firmware update badge shows (the Info tab shows it, and it gives way first, so the
+badge never does); and text whose length the user sets, a saved preset's summary line and a
+long device name in the header. `every_screen_fits_the_min_size` checks the demo states with empty presets, and
 compares word counts so a word cut in one place still fails even if it shows elsewhere. Dynamics
 cards go through `draw_card_grid()`, which wraps them onto more rows rather than clip a title.
 
