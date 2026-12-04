@@ -1,0 +1,25 @@
+{"scenario": "mv7-info-tab-inert", "models": ["mv7"], "modes": ["fake"]}
+{"click_on": "Info"}
+{"expect": {"tab": "Info", "screen_not_contains": ["Device Name", "Factory Reset"]}}
+{"key": "Down"}
+{"key": "Up"}
+{"key": "Left"}
+{"key": "Right"}
+{"key": "Enter"}
+{"key": "Space"}
+{"expect": {"tab": "Info", "editing": false, "confirming_factory_reset": false, "status_is_error": false, "no_packets": true}}
+{"device": {"refuse": 100}}
+{"key": "r"}
+{"expect": {"connected": true, "tab": "Info", "status": "No response from the device to any state query."}}
+{"key": "Enter"}
+{"key": "Space"}
+{"expect": {"tab": "Info", "editing": false, "confirming_factory_reset": false, "status": "No response from the device to any state query.", "no_packets": true}}
+{"device": {"refuse": 0}}
+{"key": "r"}
+{"expect": {"connected": true, "tab": "Info", "status": "State refreshed", "status_is_error": false}}
+{"device": "unplug"}
+{"tick": 1100}
+{"expect": {"connected": false, "tab": "Info", "status": "reconnects automatically"}}
+{"key": "Enter"}
+{"key": "Space"}
+{"expect": {"connected": false, "tab": "Info", "editing": false, "confirming_factory_reset": false, "status": "reconnects automatically", "screen_not_contains": "Nothing sent", "no_packets": true}}
