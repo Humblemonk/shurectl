@@ -41,7 +41,7 @@ Inputs:
 | `{"device": {"refused_get": "MUTE_BUTTON"}}`, `{"device": {"firmware": "1.3.0.13"}}` | Answer that feature's GETs with an unknown address, or report that firmware version, until cleared with `null` (feature names: the `features` query) |
 | `{"device": {"muted": true}}` | Mute (or with `false` unmute) the fake on the device itself, as its mute button does; the next live poll shows it |
 | `{"device": {"gain_tenths": 120, "monitor_mix": 60, "playback_mix": 30, "mode": "Auto"}}` | Change these on the fake itself, as a script or MOTIV would; the next live poll shows them |
-| `{"meter": -12.5}` | Push a peak (dBFS) into the meter at the fake clock's time; `tick` ages it (bar 0.3 s, peak hold 3 s). Demo mode has no meter |
+| `{"meter": -12.5}` | Push a peak (dBFS, clamped to `-60..+20`) into the meter at the fake clock's time; `tick` ages it (bar 0.3 s, peak hold 3 s). Demo mode has no meter |
 | `{"preset_dir": "fixtures/presets-v2.9"}` | Copy preset files into this session's temp preset dir |
 | `{"latest_firmware": "1.3.0"}` | Answer the firmware lookup as Shure's archive would: that version is the newest for every compared model (`null`: the lookup failed). The fake reports `0.0.0-fake`, which compares as unknown, so set `{"device": {"firmware": "1.2.0.6"}}` and press `r` first. Demo mode never has a version, so never a badge |
 | `{"reset": true}` | Start over on the same model |

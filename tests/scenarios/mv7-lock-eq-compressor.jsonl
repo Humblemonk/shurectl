@@ -11,7 +11,10 @@
 {"key": "Enter"}
 {"expect": {"status": "EQ → Presence Boost", "text_sent": "setBlock 31 00000002"}}
 {"key": "Enter"}
-{"expect": {"status": "EQ → High Pass + Presence Boost", "text_sent": "setBlock 31 00000003"}}
+{"expect": {"status": "EQ → High Pass + Presence Boost", "text_sent": "setBlock 31 00000003", "screen_contains": "▶ High Pass + Presence Boost"}}
+{"resize": [80, 24]}
+{"expect": {"screen_contains": "▶ High Pass + Presence Boost", "fits": true}}
+{"resize": [120, 40]}
 {"key": "Enter"}
 {"expect": {"status": "EQ → Flat", "text_sent": "setBlock 31 00000000"}}
 {"click_on": "Dynamics"}

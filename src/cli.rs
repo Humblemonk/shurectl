@@ -268,21 +268,27 @@ fn execute(
         // device says so too (`write_settings()`).
         app.state_unread = true;
     }
+    // Check values before taking the steps' turn: an out-of-range value or
+    // unsupported flag fails at once without waiting for the device's lock.
     // A --mode toggle or a relative step works from the readback, so it
     // holds one turn at the device from that read through its last write, as
     // --mute toggle does: two at once (a double press) can't both step from
     // the same value. Taken before a toggle's turn ends (nested, it doesn't
     // wait), so nothing comes between a toggle's read and the steps' readback.
-    let steps_turn = match device.as_ref() {
-        Some(dev) if request.steps_from_reading() => match dev.exclusive() {
-            Ok(steps_turn) => Some(steps_turn),
-            Err(e) => {
-                drop(turn);
-                said.iter().for_each(|line| report(line));
-                return Err(progress.fail(&[], e.context("Could not read device state")));
-            }
-        },
-        Some(_) | None => None,
+    let steps_turn = check_values(request, &app).and_then(|()| match device.as_ref() {
+        Some(dev) if request.steps_from_reading() => dev
+            .exclusive()
+            .context("Could not read device state")
+            .map(Some),
+        Some(_) | None => Ok(None),
+    });
+    let steps_turn = match steps_turn {
+        Ok(steps_turn) => steps_turn,
+        Err(e) => {
+            drop(turn);
+            said.iter().for_each(|line| report(line));
+            return Err(progress.fail(&[], e));
+        }
     };
     drop(turn);
     if steps_turn.is_none() {
@@ -314,7 +320,7 @@ fn execute(
     result.map(|()| app)
 }
 
-/// Everything a combined run does after the mute: check the values, read
+/// Everything a combined run does after the mute and value check: read
 /// the device, then load the preset and write mode, gain and the monitor
 /// levels in the TUI's focus order.
 fn write_settings(
@@ -326,7 +332,6 @@ fn write_settings(
     mute_to: Option<bool>,
     report: &mut dyn FnMut(&str),
 ) -> Result<()> {
-    check_values(request, app).map_err(|e| progress.fail(&[], e))?;
     // Read everything, after any mute: `execute()` marks the state unread
     // once it is written, even if a toggle's fallback readback came first.
     if let Some(dev) = device.as_ref()
@@ -647,6 +652,9 @@ fn write(
         let mut message = without_tui_hints(&app.status_message);
         // The screen would show the mute read back; say it instead.
         if is_mute && app.device_connected && !app.state_unread {
+            if !message.ends_with('.') {
+                message.push('.');
+            }
             message.push_str(if app.device_state.muted {
                 " Mute is ON."
             } else {
@@ -679,9 +687,9 @@ fn without_tui_hints(status: &str) -> String {
         .replace(crate::READ_BACK_NOTE, "The device was read back.")
 }
 
-/// Refuse what is wrong whatever the device's settings, before even reading
-/// them: an absolute value out of range for the model, or a Playback Level it
-/// lacks. Steps can't fail; they stop at the ends.
+/// Refuse what is wrong whatever the device's settings, before even locking
+/// or reading them: an absolute value out of range for the model, or a
+/// Playback Level it lacks. Steps can't fail; they stop at the ends.
 fn check_values(request: &Request, app: &App) -> Result<()> {
     if let Some(Amount::To(db)) = request.gain {
         absolute_gain(app, db)?;
@@ -1322,7 +1330,7 @@ mod tests {
 
     #[test]
     fn a_value_known_wrong_is_refused_before_anything_is_sent() {
-        for (model, request) in [
+        for (model, request, expected) in [
             (
                 DeviceModel::Mv7Plus,
                 Request {
@@ -1330,6 +1338,7 @@ mod tests {
                     gain: Some(Amount::To(50.0)),
                     ..Request::default()
                 },
+                "outside 0 to",
             ),
             (
                 DeviceModel::Mv6Gen2,
@@ -1338,6 +1347,7 @@ mod tests {
                     monitor_mix: Some(Amount::To(40.5)),
                     ..Request::default()
                 },
+                "expected 0 to 100",
             ),
             (
                 DeviceModel::Mvx2u,
@@ -1346,13 +1356,42 @@ mod tests {
                     playback_mix: Some(Amount::To(40.0)),
                     ..Request::default()
                 },
+                "has no Playback Level",
+            ),
+            (
+                DeviceModel::Mvx2u,
+                Request {
+                    gain: Some(Amount::By(1)),
+                    playback_mix: Some(Amount::To(40.0)),
+                    ..Request::default()
+                },
+                "has no Playback Level",
+            ),
+            (
+                DeviceModel::Mv7,
+                Request {
+                    gain: Some(Amount::By(1)),
+                    playback_mix: Some(Amount::To(40.0)),
+                    ..Request::default()
+                },
+                "has no Playback Level",
             ),
         ] {
             let fake = FakeDevice::new(model);
-            let (result, lines, packets) = run_on(&fake, &request);
-            assert!(result.is_err(), "{model:?}");
+            // Held by another shurectl: the refusal still comes back at once,
+            // without waiting on or taking the device's lock.
+            fake.hold_elsewhere(true).expect("hold lock");
+            let dev = fake.open();
+            let turns = dev.turns();
+            let mut lines = Vec::new();
+            let result = execute(&request, None, dev, &mut |line| {
+                lines.push(line.to_string())
+            });
+            let err = error_of(result);
+            assert!(err.contains(expected), "{model:?}: {err}");
             assert!(lines.is_empty(), "{model:?}: {lines:?}");
-            assert_eq!(packets.len(), 0, "{model:?}: not even a readback");
+            assert_eq!(turns(), 0, "{model:?}: lock not taken");
+            assert_eq!(fake.log_len(), 0, "{model:?}: not even a readback");
         }
     }
 
@@ -1462,6 +1501,30 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_mute_after_readback_ends_the_sentence_before_mute_state() {
+        // The mute read fails so --mute toggle falls back to a full readback,
+        // then the MV7 rejects the SET (check confirms unchanged): no period
+        // from recover_from_failure(), so write() adds one before Mute is ON/OFF.
+        for (start_muted, cmd, expected_state) in
+            [(false, "micMute on", "OFF"), (true, "micMute off", "ON")]
+        {
+            let fake = FakeDevice::new(DeviceModel::Mv7);
+            fake.set_muted_on_device(start_muted);
+            fake.faults_mut(|faults| {
+                faults.refuse = 1;
+                faults.refuse_writes = 1;
+            });
+            let (result, lines, _) = run_on(&fake, &mute(MuteAction::Toggle));
+            let err = error_of(result);
+            assert_eq!(
+                err,
+                format!("Device error: The MV7 rejected \"{cmd}\". Mute is {expected_state}.")
+            );
+            assert!(lines.is_empty());
+        }
+    }
+
+    #[test]
     fn an_mv6_that_doesnt_answer_its_playback_level_isnt_sent_one() {
         let fake = FakeDevice::new(DeviceModel::Mv6);
         fake.faults_mut(|faults| faults.refused_get = Some("PLAYBACK_LEVEL".into()));
@@ -1565,7 +1628,7 @@ mod tests {
     }
 
     /// A value out of range next to `--mute` is refused after the mute went
-    /// out, never instead of it.
+    /// out, never instead of it, and without taking a second lock for steps.
     #[test]
     fn a_bad_value_beside_mute_still_mutes() {
         let fake = FakeDevice::new(DeviceModel::Mv7Plus);
@@ -1583,6 +1646,37 @@ mod tests {
         assert_eq!(lines, ["Mute → ON"]);
         assert!(sent_mute(&packets, true));
         assert_eq!(writes(&packets), 1);
+
+        for action in [MuteAction::On, MuteAction::Toggle] {
+            let fake = FakeDevice::new(DeviceModel::Mv7Plus);
+            let request = Request {
+                mute: Some(action),
+                mode: Some(ModeChoice::Toggle),
+                gain: Some(Amount::To(99.0)),
+                ..Request::default()
+            };
+            let dev = fake.open();
+            let turns = dev.turns();
+            let mut lines = Vec::new();
+            let result = execute(&request, None, dev, &mut |line| {
+                // Any mute turn is released before lines are printed.
+                fake.hold_elsewhere(true)
+                    .expect("lock released before reporting");
+                fake.hold_elsewhere(false).expect("release lock");
+                lines.push(line.to_string());
+            });
+            let err = error_of(result);
+            assert!(err.contains("outside 0 to"), "{action:?}: {err}");
+            assert!(
+                err.ends_with("Applied before it: --mute. Not sent: --mode, --gain."),
+                "{action:?}: {err}"
+            );
+            assert_eq!(lines, ["Mute → ON"], "{action:?}");
+            assert_eq!(turns(), 1, "{action:?}: no turn taken for --mode toggle");
+            let packets = fake.log_since(0);
+            assert!(sent_mute(&packets, true), "{action:?}");
+            assert_eq!(writes(&packets), 1, "{action:?}");
+        }
     }
 
     /// A failed readback never keeps a `--mute` combined with other flags
