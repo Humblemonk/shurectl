@@ -140,6 +140,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `preset-from-mvx2u-gen2-keeps-mv6-gen2-settings` | MV6 Gen 2 | fake | An MVX2U Gen 2 preset keeps the MV6 Gen 2's Mute Button and Denoiser level, which the Gen 2 doesn't have |
 | `preset-from-mv6-gen2-keeps-mvx2u-gen2-settings` | MVX2U Gen 2 | fake | An MV6 Gen 2 preset keeps the MVX2U Gen 2's Limiter and Compressor |
 | `preset-without-gain-lock-keeps-it` | MV6, MV6 Gen 2, MVX2U Gen 2 | fake | An MV7+ preset (no Gain Lock) unlocks to write the gain, then locks again |
+| `preset-unreadable-file-is-kept` | all | fake, demo | An unreadable preset file isn't saved over; `s` tells you to press `↓` then `d` from the name row (where `d` does nothing) or `d` from the actions row, `d` deletes it, and `s` then saves |
 
 ## Info tab and device lifecycle
 

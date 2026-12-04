@@ -1515,7 +1515,8 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
         KeyCode::Char('s') if app.active_tab == app::Tab::Presets => {
             if let app::Focus::PresetName(i) | app::Focus::PresetActions(i) = app.focus {
                 if app.preset_unreadable[i] {
-                    app.set_err(unreadable_preset_note(i));
+                    let on_actions = matches!(app.focus, app::Focus::PresetActions(_));
+                    app.set_err(unreadable_preset_note(i, on_actions));
                     return None;
                 }
                 Some(DeviceAction::SavePreset(i))
@@ -2555,11 +2556,19 @@ const INPUT_CUT_SHORT_NOTE: &str =
 const PRESET_NAME_MAX_CHARS: usize = 40;
 
 /// Why `s` won't save over a preset slot whose file couldn't be read.
-fn unreadable_preset_note(index: usize) -> String {
-    format!(
-        "Preset {}'s file couldn't be read. Press d to delete it, then s to save.",
-        index + 1
-    )
+/// `d` only deletes on the actions row, so on the name row the hint names ↓ first.
+fn unreadable_preset_note(index: usize, on_actions: bool) -> String {
+    if on_actions {
+        format!(
+            "Preset {}'s file couldn't be read. Press d to delete it, then s to save.",
+            index + 1
+        )
+    } else {
+        format!(
+            "Preset {}'s file couldn't be read. Press ↓, then d to delete, then s to save.",
+            index + 1
+        )
+    }
 }
 
 /// A readback on a new connection (startup, or a reconnect) failed, so
@@ -5140,6 +5149,53 @@ mod tests {
             app.presets[0].as_ref().map(|slot| slot.name.as_str()),
             Some("Voice")
         );
+    }
+
+    /// Saving over an unreadable preset slot tells the user how to delete it
+    /// from where focus actually is, and both hints fit an 80-column bar: on
+    /// the name row `d` and `Delete` do nothing, so the hint names `↓` first.
+    #[test]
+    fn unreadable_preset_refusal_matches_the_focused_row() {
+        for slot in 0..presets::PRESET_COUNT {
+            for on_actions in [false, true] {
+                let note = unreadable_preset_note(slot, on_actions);
+                assert!(
+                    ratatui::text::Span::raw(note.as_str()).width() <= STATUS_FIT,
+                    "{note}"
+                );
+            }
+        }
+        let mut app = App {
+            active_tab: app::Tab::Presets,
+            focus: app::Focus::PresetName(0),
+            ..App::default()
+        };
+        app.preset_unreadable[0] = true;
+
+        assert!(handle_key(&mut app, KeyCode::Char('s'), KeyModifiers::NONE).is_none());
+        assert!(app.status_is_error);
+        assert_eq!(
+            app.status_message,
+            "Preset 1's file couldn't be read. Press ↓, then d to delete, then s to save."
+        );
+        for key in [KeyCode::Char('d'), KeyCode::Delete] {
+            assert!(handle_key(&mut app, key, KeyModifiers::NONE).is_none());
+        }
+
+        assert!(handle_key(&mut app, KeyCode::Down, KeyModifiers::NONE).is_none());
+        assert_eq!(app.focus, app::Focus::PresetActions(0));
+        assert!(handle_key(&mut app, KeyCode::Char('s'), KeyModifiers::NONE).is_none());
+        assert!(app.status_is_error);
+        assert_eq!(
+            app.status_message,
+            "Preset 1's file couldn't be read. Press d to delete it, then s to save."
+        );
+        for key in [KeyCode::Char('d'), KeyCode::Delete] {
+            assert!(matches!(
+                handle_key(&mut app, key, KeyModifiers::NONE),
+                Some(DeviceAction::DeletePreset(0))
+            ));
+        }
     }
 
     /// A Factory Reset prompt or a rename open when a reconnect's readback
