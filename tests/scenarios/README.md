@@ -122,7 +122,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `reverb-controls` | MV7+ | fake, demo | Reverb output, monitoring, type and intensity (clamped 0–100%) each send their feature |
 | `led-brightness` | MV7+ | fake, demo | Enter cycles LED brightness and sends LED_BRIGHTNESS |
 | `led-custom-rgb` | MV7+ | fake, demo | Pulsing with a Custom theme reveals R/G/B sliders that send LED_PULSING_COLOR; choosing Shure hides them |
-| `led-mv7-live-meter-night-mode` | MV7 | fake, demo | Live Meter and Night Mode toggle and send `meterMode` and `dimMode` |
+| `led-mv7-live-meter-night-mode` | MV7 | fake, demo | Live Meter and Night Mode render as boolean toggles (`● ON` / `○ OFF`, `[Enter] toggle`) and send `meterMode` and `dimMode` |
 
 ## Presets
 

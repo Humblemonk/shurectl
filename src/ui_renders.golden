@@ -549,8 +549,8 @@ Mv7 Manual adv=false muted=false locked=false Main band=0 Mute 5c86a2d69e0a0ead
 Mv7 Manual adv=false muted=false locked=false Eq band=0 EqPreset cbde99555ff8957f
 Mv7 Manual adv=false muted=false locked=false Dynamics band=0 Limiter 8c5b1fadb19c0d22
 Mv7 Manual adv=false muted=false locked=false Dynamics band=0 Compressor 0d481642a1ca038c
-Mv7 Manual adv=false muted=false locked=false Led band=0 LedLiveMeter 16a0893bfa9f7240
-Mv7 Manual adv=false muted=false locked=false Led band=0 LedNightMode 621e9b8f76403459
+Mv7 Manual adv=false muted=false locked=false Led band=0 LedLiveMeter dd2dfbea62185f10
+Mv7 Manual adv=false muted=false locked=false Led band=0 LedNightMode c4220f81cb4a4e12
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetName(0) 0fc6ed54f29bc342
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetActions(0) 4312a3c3f0938e25
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetName(1) 07e88eb409e1aab4
@@ -569,8 +569,8 @@ Mv7 Manual adv=false muted=true locked=true Main band=0 Mute f6175f344a292000
 Mv7 Manual adv=false muted=true locked=true Eq band=0 EqPreset cbde99555ff8957f
 Mv7 Manual adv=false muted=true locked=true Dynamics band=0 Limiter 8c5b1fadb19c0d22
 Mv7 Manual adv=false muted=true locked=true Dynamics band=0 Compressor 0d481642a1ca038c
-Mv7 Manual adv=false muted=true locked=true Led band=0 LedLiveMeter 16a0893bfa9f7240
-Mv7 Manual adv=false muted=true locked=true Led band=0 LedNightMode 621e9b8f76403459
+Mv7 Manual adv=false muted=true locked=true Led band=0 LedLiveMeter dd2dfbea62185f10
+Mv7 Manual adv=false muted=true locked=true Led band=0 LedNightMode c4220f81cb4a4e12
 Mv7 Manual adv=false muted=true locked=true Presets band=0 PresetName(0) 0fc6ed54f29bc342
 Mv7 Manual adv=false muted=true locked=true Presets band=0 PresetActions(0) 4312a3c3f0938e25
 Mv7 Manual adv=false muted=true locked=true Presets band=0 PresetName(1) 07e88eb409e1aab4
@@ -588,8 +588,8 @@ Mv7 Auto adv=false muted=false locked=false Main band=0 MonitorMix 47a873104ec20
 Mv7 Auto adv=false muted=false locked=false Main band=0 Lock 66b9200d571cf6d4
 Mv7 Auto adv=false muted=false locked=false Eq band=0 Mode aef800c5fc2b7490
 Mv7 Auto adv=false muted=false locked=false Dynamics band=0 Mode 894ab039bdc52c5a
-Mv7 Auto adv=false muted=false locked=false Led band=0 LedLiveMeter c9c7223859e7efbc
-Mv7 Auto adv=false muted=false locked=false Led band=0 LedNightMode cbbfe23216b957d5
+Mv7 Auto adv=false muted=false locked=false Led band=0 LedLiveMeter 00cd15b71136d7e4
+Mv7 Auto adv=false muted=false locked=false Led band=0 LedNightMode 53b499dba8a7c1a6
 Mv7 Auto adv=false muted=false locked=false Presets band=0 PresetName(0) cf2c2e165cd41bbe
 Mv7 Auto adv=false muted=false locked=false Presets band=0 PresetActions(0) 6fcf6fc415c0cc89
 Mv7 Auto adv=false muted=false locked=false Presets band=0 PresetName(1) d61454461735f660
@@ -607,8 +607,8 @@ Mv7 Auto adv=false muted=true locked=true Main band=0 MonitorMix ae8b847a3bed253
 Mv7 Auto adv=false muted=true locked=true Main band=0 Lock 859050b927615b34
 Mv7 Auto adv=false muted=true locked=true Eq band=0 Mode aef800c5fc2b7490
 Mv7 Auto adv=false muted=true locked=true Dynamics band=0 Mode 894ab039bdc52c5a
-Mv7 Auto adv=false muted=true locked=true Led band=0 LedLiveMeter c9c7223859e7efbc
-Mv7 Auto adv=false muted=true locked=true Led band=0 LedNightMode cbbfe23216b957d5
+Mv7 Auto adv=false muted=true locked=true Led band=0 LedLiveMeter 00cd15b71136d7e4
+Mv7 Auto adv=false muted=true locked=true Led band=0 LedNightMode 53b499dba8a7c1a6
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetName(0) cf2c2e165cd41bbe
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetActions(0) 6fcf6fc415c0cc89
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetName(1) d61454461735f660
