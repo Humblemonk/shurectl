@@ -1349,6 +1349,15 @@ mod tests {
             (
                 DeviceModel::Mvx2u,
                 Request {
+                    gain: Some(Amount::To(30.0)),
+                    playback_mix: Some(Amount::To(40.0)),
+                    ..Request::default()
+                },
+                "has no Playback Level",
+            ),
+            (
+                DeviceModel::Mvx2u,
+                Request {
                     gain: Some(Amount::By(1)),
                     playback_mix: Some(Amount::To(40.0)),
                     ..Request::default()
