@@ -85,7 +85,7 @@ struct Cli {
     demo: Option<String>,
 
     /// List connected Shure devices and exit
-    #[arg(long, short)]
+    #[arg(long, short, conflicts_with = "demo")]
     list: bool,
 
     /// Open a specific device by its HID path or its serial, as --list shows
@@ -4726,6 +4726,38 @@ mod tests {
             );
         }
         assert!(Cli::try_parse_from(["shurectl", "--preset", "1", "--mute"]).is_err());
+    }
+
+    #[test]
+    fn cli_rejects_demo_combined_with_list() {
+        Cli::command().debug_assert();
+        for args in [
+            &["shurectl", "--demo", "--list"][..],
+            &["shurectl", "--list", "--demo"][..],
+            &["shurectl", "--demo", "mv6", "--list"][..],
+            &["shurectl", "--demo", "invalid", "--list"][..],
+            &["shurectl", "--list", "--demo", "invalid"][..],
+            &["shurectl", "-d", "-l"][..],
+            &["shurectl", "-l", "-d"][..],
+            &["shurectl", "-ld"][..],
+        ] {
+            let err = Cli::try_parse_from(args)
+                .err()
+                .unwrap_or_else(|| panic!("{args:?} must be rejected"));
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "{args:?} should fail with ArgumentConflict, got {err}"
+            );
+        }
+        assert!(Cli::try_parse_from(["shurectl", "--list"]).is_ok());
+        assert!(Cli::try_parse_from(["shurectl", "--demo"]).is_ok());
+        assert!(Cli::try_parse_from(["shurectl", "--demo", "mv6"]).is_ok());
+        #[cfg(feature = "qa")]
+        {
+            assert!(Cli::try_parse_from(["shurectl", "--qa", "--demo", "mv6"]).is_ok());
+            assert!(Cli::try_parse_from(["shurectl", "--qa", "--list"]).is_err());
+        }
     }
 
     fn device_name_focused(model: DeviceModel, name: &str) -> App {
