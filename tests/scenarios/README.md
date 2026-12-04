@@ -116,6 +116,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `dynamics-limiter-compressor` | MVX2U, MVX2U Gen 2, MV7+ | fake | Limiter toggles and sends LIMITER; Compressor cycles Off → Light → Medium → Heavy → Off |
 | `dynamics-card-click` | MVX2U, MVX2U Gen 2, MV7, MV7+ | fake | A click on a Compressor option selects it in one write, three steps away included; a click on the active one sends nothing |
 | `mv7-limiter` | MV7 | fake | The Limiter toggles and sends `setBlock 1F` (block from Shure's DSP settings file, unconfirmed on hardware); focus moves Limiter ↔ Compressor |
+| `mv7-unanswered-limiter` | MV7 | fake | An unanswered `getBlock 1F` leaves other settings usable, shows Unknown at 120x40 and 80x24, refuses Limiter writes, says a preset load left Limiter out without changing it on the mic, and recovers when the line answers again |
 | `dynamics-denoiser-popper` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake, demo | Clicking focuses without sending; Denoiser and Popper Stopper toggle and send |
 | `dynamics-hpf-cycle` | all but MV7 | fake | HPF cycles Off → 75 Hz → 150 Hz → Off and sends HPF |
 | `mute-button-setting` | MV6, MV6 Gen 2, MV7+ | fake, demo | Mute Button toggles between Works and Ignored and sends MUTE_BUTTON |

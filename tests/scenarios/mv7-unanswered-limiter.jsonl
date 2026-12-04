@@ -1,0 +1,34 @@
+{"scenario": "mv7-unanswered-limiter", "models": ["mv7"], "modes": ["fake"], "size": [120, 40]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"expect": {"status": "Saved to \"Preset 1\"."}}
+{"click_on": "Dynamics"}
+{"key": "Enter"}
+{"expect": {"text_sent": "setBlock 1F 00000001", "state": {"limiter_enabled": true}}}
+{"click_on": "Main"}
+{"device": {"unanswered_line": "getBlock 1F"}}
+{"key": "r"}
+{"expect": {"state": {"limiter_enabled": null, "gain_tenths": 240}, "screen_contains": ["Limiter", "Unknown"], "status": "optional setting", "connected": true}}
+{"click_on": "Dynamics"}
+{"key": "Enter"}
+{"key": "Space"}
+{"expect": {"no_packets": true, "status": "Limiter unavailable", "status_is_error": true, "screen_contains": ["Status: Unknown", "Unavailable"]}}
+{"resize": [80, 24]}
+{"expect": {"screen_contains": ["Status: Unknown", "Unavailable"], "fits": true}}
+{"resize": [120, 40]}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"text_sent": "setBlock 19 00000001", "state": {"compressor": "Light", "limiter_enabled": null}}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"screen_contains": "[ Load ]", "no_packets": true}}
+{"key": "Enter"}
+{"expect": {"status": "Loaded \"Preset 1\". Limiter not loaded: its state could not be read.", "state": {"limiter_enabled": null, "compressor": "Off"}}}
+{"device": {"unanswered_line": null}}
+{"key": "r"}
+{"expect": {"state": {"limiter_enabled": true, "compressor": "Off"}, "status": "State refreshed from device."}}
+{"click_on": "Dynamics"}
+{"expect": {"screen_contains": "Status: ● ON"}}
+{"key": "Enter"}
+{"expect": {"text_sent": "setBlock 1F 00000000", "state": {"limiter_enabled": false}}}

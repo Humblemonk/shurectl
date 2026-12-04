@@ -469,6 +469,16 @@ impl Harness {
                             };
                             fake.faults_mut(|f| f.refused_get = feature);
                         }
+                        "unanswered_line" => {
+                            let line = match amount {
+                                Value::Null => None,
+                                Value::String(line) if !line.trim().is_empty() => {
+                                    Some(line.clone())
+                                }
+                                _ => bail!("\"unanswered_line\" takes a command line or null"),
+                            };
+                            fake.faults_mut(|f| f.unanswered_line = line);
+                        }
                         "firmware" => {
                             let version = match amount {
                                 Value::Null => None,
@@ -1378,9 +1388,40 @@ mod tests {
             r#"{"key": "Nope"}"#,
             "not json",
             r#"{"expect": {"tabb": "Main"}}"#,
+            r#"{"device": {"unanswered_line": ""}}"#,
+            r#"{"device": {"unanswered_line": "   "}}"#,
+            r#"{"device": {"unanswered_line": 1}}"#,
         ] {
             assert_eq!(harness.handle_line(line, 1)["ok"], false, "{line}");
         }
+    }
+
+    #[test]
+    fn unanswered_line_silences_and_restores_an_mv7_command() {
+        let mut harness = Harness::new(DeviceModel::Mv7, true).expect("harness");
+        let replies = run(
+            &mut harness,
+            &[
+                r#"{"device": {"unanswered_line": "micMute"}}"#,
+                r#"{"tick": 1000}"#,
+                r#"{"device": {"unanswered_line": null}}"#,
+                r#"{"tick": 1000}"#,
+            ],
+        );
+        assert_ok(&replies);
+        assert_eq!(
+            replies[1]["packets"],
+            json!([{ "text": "micMute", "reply": "" }]),
+            "unanswered micMute should return an empty reply and skip the rest of the poll"
+        );
+        assert!(
+            replies[3]["packets"]
+                .as_array()
+                .is_some_and(|packets| packets
+                    .contains(&json!({ "text": "micMute", "reply": "micMute=off" }))),
+            "clearing unanswered_line should restore replies: {}",
+            replies[3]["packets"]
+        );
     }
 
     #[test]
