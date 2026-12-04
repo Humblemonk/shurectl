@@ -1,9 +1,9 @@
 {"scenario": "led-brightness", "models": ["mv7plus"]}
 {"click_on": "LED"}
 {"key": "Down"}
-{"expect": {"focus": "LedBrightness", "no_packets": true, "state": {"led_brightness": "High"}}}
+{"expect": {"focus": "LedBrightness", "no_packets": true, "state": {"led_brightness": "High"}, "style": {"text": "[ High ]", "fg": "C_TEXT"}}}
 {"key": "Enter"}
-{"expect": {"status": "LED brightness → Max", "set": {"feature": "LED_BRIGHTNESS", "value": "Max"}}}
+{"expect": {"status": "LED brightness → Max", "set": {"feature": "LED_BRIGHTNESS", "value": "Max"}, "style": {"text": "[ Max ]", "fg": "C_TEXT"}}}
 {"key": "Enter"}
 {"expect": {"status": "LED brightness → Low", "set": {"feature": "LED_BRIGHTNESS", "value": "Low"}}}
 {"key": "Enter"}
