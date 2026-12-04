@@ -1293,12 +1293,15 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
 }
 
 /// While the too-small notice hides what a key would change, keys only quit:
-/// Ctrl+C always, and `q` unless it is being typed into a name. Any key still
-/// disarms a half-clicked preset action, as it does normally.
+/// Ctrl+C always, and `q` unless it is being typed into a name or held back
+/// after a failed reconnect cut a prompt or name edit short
+/// (`App::input_cut_short`). Any key still disarms a half-clicked preset
+/// action, as it does normally.
 fn handle_key_too_small(app: &mut App, code: KeyCode, mods: KeyModifiers) {
     app.armed_preset_action = None;
-    let typed = app.editing_name() && !mods.contains(KeyModifiers::CONTROL);
-    app.should_quit = is_quit_key(code, mods) && !typed;
+    let typed =
+        (app.editing_name() || app.input_cut_short) && !mods.contains(KeyModifiers::CONTROL);
+    app.should_quit |= is_quit_key(code, mods) && !typed;
 }
 
 /// The keys that quit: `q` and Ctrl+C.
@@ -4929,6 +4932,20 @@ mod tests {
         assert_eq!(app.name_draft, "Quiet");
         assert!(app.editing_preset_name);
         assert_eq!(app.armed_preset_action, None);
+        handle_key_too_small(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(app.should_quit);
+
+        // The same while keys meant for a cut-short name edit or prompt are held back.
+        let mut app = App {
+            input_cut_short: true,
+            ..App::default()
+        };
+        handle_key_too_small(&mut app, KeyCode::Char('q'), KeyModifiers::NONE);
+        assert!(!app.should_quit && app.input_cut_short);
+        handle_key_too_small(&mut app, KeyCode::Char('Q'), KeyModifiers::SHIFT);
+        assert!(!app.should_quit && app.input_cut_short);
+        handle_key_too_small(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!app.should_quit && app.input_cut_short);
         handle_key_too_small(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(app.should_quit);
 
