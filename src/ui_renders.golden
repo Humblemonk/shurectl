@@ -25,13 +25,13 @@ Mvx2u Manual adv=false muted=false locked=false Presets band=0 PresetActions(2) 
 Mvx2u Manual adv=false muted=false locked=false Presets band=0 PresetName(3) ad1e778f196dd6a1
 Mvx2u Manual adv=false muted=false locked=false Presets band=0 PresetActions(3) b07070e20c50f528
 Mvx2u Manual adv=false muted=false locked=false Info band=0 DeviceName ba328b946a3be3d9
-Mvx2u Manual adv=false muted=true locked=true Main band=0 Gain 58eaab4a712fb5ad
-Mvx2u Manual adv=false muted=true locked=true Main band=0 GainCheck e7b5c28fa6d7e5da
-Mvx2u Manual adv=false muted=true locked=true Main band=0 MonitorMix 04ef33de4f567c11
-Mvx2u Manual adv=false muted=true locked=true Main band=0 Phantom 1ed7ec8223655ecb
-Mvx2u Manual adv=false muted=true locked=true Main band=0 Lock 8834a8472f72e940
-Mvx2u Manual adv=false muted=true locked=true Main band=0 Mode 394e889fcb90ee23
-Mvx2u Manual adv=false muted=true locked=true Main band=0 Mute 180eac68a6ac8ac7
+Mvx2u Manual adv=false muted=true locked=true Main band=0 Gain a6cbab07f4f7952b
+Mvx2u Manual adv=false muted=true locked=true Main band=0 GainCheck ec7277b654a9eade
+Mvx2u Manual adv=false muted=true locked=true Main band=0 MonitorMix c3546cc31eafe755
+Mvx2u Manual adv=false muted=true locked=true Main band=0 Phantom 5c1a03a33d218aaf
+Mvx2u Manual adv=false muted=true locked=true Main band=0 Lock 561bf70de30e8164
+Mvx2u Manual adv=false muted=true locked=true Main band=0 Mode fdc3b306c4ed77b7
+Mvx2u Manual adv=false muted=true locked=true Main band=0 Mute 1ef911f380fb8dcb
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable 44380d0051291c85
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandSelect b8c08f308026ba8f
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandEnable(0) 3df75425bdd2532d
@@ -95,15 +95,15 @@ Mvx2u never read muted=false 91bce9a5006cb7c1
 Mvx2u never read muted=true b094616cd86dbf7f
 Mvx2u waiting for device de808eb7d1175bde
 Mvx2u never read disconnected 936aa7ad8025cd78
-Mvx2u gain check listening 530e1fc90c601620
-Mvx2u gain check raise e5ef211f90fbfe90
-Mvx2u gain check raise on the default input 51727f1300689a9f
-Mvx2u gain check clipping ea80685cda0f3bd9
-Mvx2u gain check set bac708abc3c4ea3e
-Mvx2u gain check good e5102b286831775e
-Mvx2u gain check at max 5ee16e688b86c81c
-Mvx2u gain check at 0 dB 72919b3dbdd11fd1
-Mvx2u gain check no signal b4b6bc0bab3431f2
+Mvx2u gain check listening 29d68bc42511a41b
+Mvx2u gain check raise 983eb57acb579f1b
+Mvx2u gain check raise on the default input 89149bb699631a62
+Mvx2u gain check clipping c1f08339ac42b386
+Mvx2u gain check set 421dc06f77334fa5
+Mvx2u gain check good 0c318dc530b70f9d
+Mvx2u gain check at max cc2d906ba62dc769
+Mvx2u gain check at 0 dB 8dbe402469b86a14
+Mvx2u gain check no signal 8d757ccd4d9b6d6b
 Mvx2u preset load changes 5f4d5df199715ea3
 Mvx2u preset load matches 8a2d306e328561ce
 Mvx2u firmware update main 334e0b6ff7bac763
@@ -560,12 +560,12 @@ Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetActions(2) 2b
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetName(3) f8cfb3fa1dadef84
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetActions(3) 2226302afa2449cb
 Mv7 Manual adv=false muted=false locked=false Info band=0 FactoryReset b86bcaecd72eaaff
-Mv7 Manual adv=false muted=true locked=true Main band=0 Gain bf292e94597d9818
-Mv7 Manual adv=false muted=true locked=true Main band=0 GainCheck e98387a427360c95
-Mv7 Manual adv=false muted=true locked=true Main band=0 MonitorMix ae6db288aecd9756
-Mv7 Manual adv=false muted=true locked=true Main band=0 Lock a612c045711ac889
-Mv7 Manual adv=false muted=true locked=true Main band=0 Mode 29d12b9ee0fa534c
-Mv7 Manual adv=false muted=true locked=true Main band=0 Mute f6175f344a292000
+Mv7 Manual adv=false muted=true locked=true Main band=0 Gain 7d44b124bdd2acca
+Mv7 Manual adv=false muted=true locked=true Main band=0 GainCheck 3be025318b4002b9
+Mv7 Manual adv=false muted=true locked=true Main band=0 MonitorMix 3000462848d430aa
+Mv7 Manual adv=false muted=true locked=true Main band=0 Lock b9f8ff263cc75efd
+Mv7 Manual adv=false muted=true locked=true Main band=0 Mode ebec64288beac2e0
+Mv7 Manual adv=false muted=true locked=true Main band=0 Mute 9eade50129a62814
 Mv7 Manual adv=false muted=true locked=true Eq band=0 EqPreset cbde99555ff8957f
 Mv7 Manual adv=false muted=true locked=true Dynamics band=0 Limiter 8c5b1fadb19c0d22
 Mv7 Manual adv=false muted=true locked=true Dynamics band=0 Compressor 0d481642a1ca038c
@@ -623,15 +623,15 @@ Mv7 never read muted=false d98014bcca8a8a2a
 Mv7 never read muted=true 801c478600c79334
 Mv7 waiting for device 79516ff066f2dcb3
 Mv7 never read disconnected 9be01960b89ba353
-Mv7 gain check listening d024084980d804a1
-Mv7 gain check raise 95801dd3e0370481
-Mv7 gain check raise on the default input ede49f1b793a92b0
-Mv7 gain check clipping 0802c67f2898f5b8
-Mv7 gain check set a09d7736872a38e7
-Mv7 gain check good 26514f102b0ee61b
-Mv7 gain check at max 4f474e8285955551
-Mv7 gain check at 0 dB ea0f16e4e1b3ccca
-Mv7 gain check no signal 8fa9cd90cf4bca9b
+Mv7 gain check listening e6735b3b8f2c21c8
+Mv7 gain check raise b5c68f5a4807ca34
+Mv7 gain check raise on the default input def8178896467dbf
+Mv7 gain check clipping 2d8b1ac565c28c81
+Mv7 gain check set 4f3184adb92700b6
+Mv7 gain check good fcdbc83a37da1f3a
+Mv7 gain check at max 0e08fa2922ddf202
+Mv7 gain check at 0 dB a4d61aa5d5b028d9
+Mv7 gain check no signal 09b1381e59476218
 Mv7 preset load changes 317116e93a7d0a79
 Mv7 preset load matches 19e5cf364eb2e5f9
 Mv7 firmware update main 74c65244a5713a48

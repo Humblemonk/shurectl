@@ -17,7 +17,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 - Navigation: EQ and Dynamics stay reachable in Auto on the MVX2U Gen 2, MV6s and MV7+;
   a click on a 🔒 tab does nothing; focus after switching Mode by click; `Q` quits
 - Main: MV6 Gen 2 Auto rows (Target Level, Adaptation Rate); Mic Preset in Auto; the
-  Summary block follows each change; a gain write while Config Lock is on
+  Summary block follows each change
 - EQ and Dynamics: `f` on a tab without bands sends nothing; a preset that switches the
   Gen 1 or MV7 to Auto re-locks EQ and Dynamics; MV6 Gen 2 Denoiser level (1–100%);
   Limiter and Compressor hidden on the Gen 2 in Auto
@@ -79,6 +79,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `phantom-power` | MVX2U, MVX2U Gen 2 | fake, demo | Enter and Space toggle 48V and send PHANTOM; ←/→ do nothing |
 | `config-lock` | MVX2U, MV7 | fake, demo | Enter toggles Config Lock and the block shows LOCKED or Unlocked |
 | `config-lock-packets` | MVX2U | fake, demo | Config Lock sends LOCK |
+| `config-lock-blocks-changes` | MVX2U, MV7 | fake, demo | With Config Lock on, Gain shows `🔒 locked` and Gain, Monitor Mix, Mode and EQ changes send nothing and warn; Mute and unlocking still work, and Gain steps again once unlocked |
 | `mv6-gen2-mic-preset` | MV6 Gen 2 | fake | Enter cycles Mic Preset through Speech, Singing and Instrument; ←/→ do nothing |
 | `mv6-gen2-mic-preset-click` | MV6 Gen 2 | fake, demo | A click on a Mic Preset pill selects that preset in one write, two pills away included; a click on the active one sends nothing |
 | `mode-auto-locks-eq` | MVX2U | fake | Switching to Auto sends MODE and shows EQ and Dynamics as locked (🔒) with the tab bar intact (the harness reads the drawn frame, not the backend's copy, which kept a stale cell after each 🔒), and Tab skips them |

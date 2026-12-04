@@ -155,7 +155,7 @@ please open an issue with the message and your firmware version.
 **No gain slider in Auto Level mode** — This is correct hardware behaviour; the device
 sets its own gain in Auto Level mode, so the slider is hidden. Switch to Manual mode first.
 
-**Gain won't change** — On the MVX2U Gen 2, MV6 and MV6 Gen 2, check that Gain Lock is off.
+**Gain won't change** — Check that Gain Lock (MVX2U Gen 2, MV6, MV6 Gen 2) or Config Lock (MVX2U Gen 1, MV7) is off.
 
 **MV7: MOTIV stops showing the mic's settings** — The MV7 has a single command channel
 that MOTIV and shurectl share. Quit MOTIV before using shurectl with an MV7; if MOTIV

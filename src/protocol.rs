@@ -306,6 +306,17 @@ impl DeviceModel {
         }
     }
 
+    /// Whether the model has a Config Lock setting (`locked`).
+    pub fn has_config_lock(&self) -> bool {
+        match self {
+            DeviceModel::Mvx2u | DeviceModel::Mv7 => true,
+            DeviceModel::Mvx2uGen2
+            | DeviceModel::Mv6
+            | DeviceModel::Mv6Gen2
+            | DeviceModel::Mv7Plus => false,
+        }
+    }
+
     /// Whether the model has the Mute Button setting (`mute_btn_disabled`), on
     /// some firmware at least (see `mute_button_firmware()`).
     pub fn has_mute_button(&self) -> bool {
@@ -737,7 +748,8 @@ pub struct DeviceState {
     /// and Gen 2, MV6 Gen 2 (Advanced tone). `gain_db` is in tenths of dB.
     /// `enabled` is only used on the Gen 1; elsewhere the bands are always active.
     pub eq_bands: [EqBand; 5],
-    /// Config lock (ignores SET commands while locked). MVX2U Gen 1 and MV7.
+    /// Config lock (unconfirmed whether hardware ignores USB SET commands while
+    /// locked; shurectl blocks config writes locally while on). MVX2U Gen 1 and MV7.
     pub locked: bool,
 
     // ── MV6-family fields (also MVX2U Gen 2 and MV7+, as noted) ──────────────

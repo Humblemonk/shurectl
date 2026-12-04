@@ -377,6 +377,18 @@ impl App {
         self.set_err(unavailable("Limiter"));
     }
 
+    /// Refuse a config change while Config Lock is on, reporting the most
+    /// urgent reason first (disconnected, unread settings, then Config Lock).
+    pub fn report_config_locked(&mut self) {
+        if self.shown_disconnected() {
+            self.set_err(self.disconnected_refusal());
+        } else if self.state_unread {
+            self.set_err(STATE_UNREAD_HINT);
+        } else {
+            self.set_err(CONFIG_LOCKED_HINT);
+        }
+    }
+
     // ── Tab navigation ────────────────────────────────────────────────────────
 
     /// Returns true when a tab does not exist on this model at all (Reverb
@@ -611,6 +623,12 @@ impl App {
     /// here to turn it off.
     pub fn gain_locked(&self) -> bool {
         self.device_model.has_gain_lock() && self.device_state.mv6_gain_locked
+    }
+
+    /// Returns true when Config Lock is on and the model has one (MVX2U Gen 1
+    /// and MV7).
+    pub fn config_locked(&self) -> bool {
+        self.device_model.has_config_lock() && self.device_state.locked
     }
 
     /// Keep the view valid after the device state changed underneath it, such as
@@ -1406,6 +1424,17 @@ impl App {
         if self.shows_no_controls() {
             return None;
         }
+        let before = self.config_locked().then(|| self.device_state.clone());
+        let action = self.adjust_once(delta);
+        if let (Some(state), Some(_)) = (before, &action) {
+            self.device_state = state;
+            self.report_config_locked();
+            return None;
+        }
+        action
+    }
+
+    fn adjust_once(&mut self, delta: i32) -> Option<DeviceAction> {
         match self.focus {
             Focus::Gain => {
                 if self.gain_locked() {
@@ -1605,9 +1634,20 @@ impl App {
         if self.shows_no_controls() {
             return None;
         }
+        let before = self
+            .config_locked()
+            .then(|| (self.device_state.clone(), self.focus));
         let mut action = None;
         for _ in 0..self.pill_presses.take().unwrap_or(1) {
             action = self.toggle_once();
+        }
+        if let (Some((state, focus)), Some(act)) = (before, &action)
+            && !matches!(act, DeviceAction::SetMute(_) | DeviceAction::SetLock(_))
+        {
+            self.device_state = state;
+            self.focus = focus;
+            self.report_config_locked();
+            return None;
         }
         action
     }
@@ -1816,6 +1856,8 @@ impl App {
                         self.set_err(self.disconnected_refusal());
                     } else if self.state_unread {
                         self.set_err(STATE_UNREAD_HINT);
+                    } else if self.config_locked() {
+                        self.set_err(CONFIG_LOCKED_HINT);
                     } else {
                         self.confirming_preset_load = Some(i);
                     }
@@ -1832,19 +1874,20 @@ impl App {
     /// key sends it, or ←/→ or Enter on a control of a tab this model shows and
     /// hasn't locked. The command line's write flags refuse the rest, so a
     /// script reaches no setting the model lacks, nor one the screen hides in
-    /// its current mode, tone mode or LED theme or behind Gain Lock, nor the
-    /// MV6's Playback Level while its read goes unanswered.
+    /// its current mode, tone mode or LED theme or behind Gain Lock or Config
+    /// Lock, nor the MV6's Playback Level while its read goes unanswered.
     pub fn offers(&self, action: &DeviceAction) -> bool {
         use DeviceAction::*;
         match action {
-            SavePreset(_) | LoadPreset(_) | DeletePreset(_) | PersistPresetName(_) | Refresh => {
-                true
-            }
+            SavePreset(_) | DeletePreset(_) | PersistPresetName(_) | Refresh => true,
+            LoadPreset(_) => !self.config_locked(),
             // Sent by the presence poll, never by a key.
             Reconnect => false,
-            RenameDevice(_) => self.device_model.has_device_rename(),
-            FactoryReset => self.supports_factory_reset(),
-            FlattenEq => !self.is_tab_locked(Tab::Eq) && self.eq_bands_shown(),
+            RenameDevice(_) => !self.config_locked() && self.device_model.has_device_rename(),
+            FactoryReset => !self.config_locked() && self.supports_factory_reset(),
+            FlattenEq => {
+                !self.config_locked() && !self.is_tab_locked(Tab::Eq) && self.eq_bands_shown()
+            }
             SetGain(_)
             | SetMode(_)
             | SetAutoPosition(_)
@@ -1958,6 +2001,9 @@ pub const WAITING_FOR_DEVICE: &str =
 /// and the TUI's note after a mute that still goes through then.
 /// `main.rs::unread_hint()` words it with Esc first, as one phrase.
 pub const STATE_UNREAD_HINT: &str = "Settings not read yet — press r to retry.";
+
+/// Status for a write refused because Config Lock is on (MVX2U Gen 1 and MV7).
+pub const CONFIG_LOCKED_HINT: &str = "Config Lock is on — turn it off on the Main tab first.";
 
 /// Status for `g` outside Manual mode.
 const GAIN_CHECK_AUTO: &str =
@@ -3266,5 +3312,124 @@ mod tests {
         leds.device_state.led_solid_theme = LedSolidTheme::Custom;
         assert!(leds.offers(&solid_red));
         assert!(!leds.offers(&DeviceAction::SetMv7LedLiveTheme(LedLiveTheme::Space)));
+    }
+
+    #[test]
+    fn config_lock_blocks_writes_and_offers_only_mute_and_unlock() {
+        for model in [DeviceModel::Mvx2u, DeviceModel::Mv7] {
+            let mut app = App {
+                device_model: model,
+                device_state: DeviceState {
+                    mode: InputMode::Manual,
+                    gain_tenths: 240,
+                    monitor_mix: 50,
+                    locked: true,
+                    limiter_enabled: Some(false),
+                    ..DeviceState::default()
+                },
+                ..App::default()
+            };
+            assert!(app.config_locked(), "{model:?}");
+
+            // Sliders are refused without mutating state.
+            app.focus = Focus::Gain;
+            assert!(app.adjust_focused(1).is_none());
+            assert_eq!(app.device_state.gain_tenths, 240);
+            assert!(app.status_is_error);
+            assert_eq!(app.status_message, CONFIG_LOCKED_HINT);
+
+            app.focus = Focus::MonitorMix;
+            assert!(app.adjust_focused(1).is_none());
+            assert_eq!(app.device_state.monitor_mix, 50);
+
+            // Mode toggle is refused and keeps focus on Mode.
+            app.focus = Focus::Mode;
+            assert!(app.toggle_focused().is_none());
+            assert_eq!(app.device_state.mode, InputMode::Manual);
+            assert_eq!(app.focus, Focus::Mode);
+
+            // Preset load refuses before opening the confirmation box.
+            app.presets[0] = Some(crate::presets::PresetSlot::from_device_state(
+                "Saved",
+                &app.device_state,
+                model,
+            ));
+            app.focus = Focus::PresetActions(0);
+            assert!(app.toggle_focused().is_none());
+            assert!(app.confirming_preset_load.is_none());
+            assert_eq!(app.status_message, CONFIG_LOCKED_HINT);
+
+            // offers() blocks config writes, FlattenEq, RenameDevice, LoadPreset.
+            assert!(!app.offers(&DeviceAction::SetGain(0)));
+            assert!(!app.offers(&DeviceAction::SetMode(InputMode::Auto)));
+            assert!(!app.offers(&DeviceAction::SetMonitorMix(0)));
+            assert!(!app.offers(&DeviceAction::LoadPreset(0)));
+            assert!(!app.offers(&DeviceAction::FlattenEq));
+            assert!(!app.offers(&DeviceAction::RenameDevice("x".into())));
+
+            // Mute, unlock, and host-side actions stay offered.
+            assert!(app.offers(&DeviceAction::SetMute(true)));
+            assert!(app.offers(&DeviceAction::SetLock(false)));
+            assert!(app.offers(&DeviceAction::SavePreset(0)));
+            assert!(app.offers(&DeviceAction::DeletePreset(0)));
+            assert!(app.offers(&DeviceAction::PersistPresetName(0)));
+            assert!(app.offers(&DeviceAction::Refresh));
+
+            app.focus = Focus::Mute;
+            assert!(matches!(
+                app.toggle_focused(),
+                Some(DeviceAction::SetMute(true))
+            ));
+            app.focus = Focus::Lock;
+            assert!(matches!(
+                app.toggle_focused(),
+                Some(DeviceAction::SetLock(false))
+            ));
+            assert!(!app.config_locked());
+        }
+
+        // UI-only controls still work while locked (EQ band select on Gen 1).
+        let mut gen1 = App {
+            device_model: DeviceModel::Mvx2u,
+            device_state: DeviceState {
+                mode: InputMode::Manual,
+                locked: true,
+                ..DeviceState::default()
+            },
+            focus: Focus::EqBandSelect,
+            ..App::default()
+        };
+        assert!(gen1.adjust_focused(1).is_none());
+        assert_eq!(gen1.eq_selected_band, 1);
+        assert!(!gen1.status_is_error);
+
+        // Disconnected and unread take precedence over Config Lock in status.
+        gen1.focus = Focus::Gain;
+        gen1.state_unread = true;
+        assert!(gen1.adjust_focused(1).is_none());
+        assert_eq!(gen1.status_message, STATE_UNREAD_HINT);
+        gen1.device_connected = false;
+        assert!(gen1.adjust_focused(1).is_none());
+        assert_eq!(gen1.status_message, gen1.disconnected_refusal());
+
+        // Models without Config Lock ignore `device_state.locked`.
+        for model in [
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7Plus,
+        ] {
+            let app = App {
+                device_model: model,
+                device_state: DeviceState {
+                    mode: InputMode::Manual,
+                    locked: true,
+                    ..DeviceState::default()
+                },
+                ..App::default()
+            };
+            assert!(!app.config_locked(), "{model:?}");
+            assert!(app.offers(&DeviceAction::SetGain(0)), "{model:?}");
+        }
     }
 }

@@ -768,7 +768,7 @@ impl FakeState {
                 });
                 let confirmed = self.pending_set.take();
                 if let Some((key, value, index)) = &confirmed {
-                    let applied = !self.gain_locked_write(*key);
+                    let applied = !self.gain_locked_write(*key) && !self.config_locked_write(*key);
                     if applied {
                         self.store.insert(*key, value.clone());
                     }
@@ -801,6 +801,21 @@ impl FakeState {
             && self.store.get(&lock).is_some_and(|value| {
                 apply_reply(&fake_wire::as_reply(lock, value), &mut state) && state.mv6_gain_locked
             })
+    }
+
+    /// A config-locked device ignores config writes other than unlocking and
+    /// mute (unconfirmed on hardware).
+    fn config_locked_write(&self, key: Key) -> bool {
+        let Some(lock) = self.key_of("LOCK") else {
+            return false;
+        };
+        if !self.model.has_config_lock() || key == lock || Some(key) == self.key_of("MUTE") {
+            return false;
+        }
+        let mut state = DeviceState::default();
+        self.store.get(&lock).is_some_and(|value| {
+            apply_reply(&fake_wire::as_reply(lock, value), &mut state) && state.locked
+        })
     }
 
     /// Queue the model's acks for a CONFIRM of `set`. A dropped ack leaves out
@@ -1686,5 +1701,46 @@ mod tests {
         assert!(device.is_present().expect("presence"));
         let reopened = device.reopen().expect("reopen");
         assert!(!reopened.get_state().expect("readback").state.muted);
+    }
+
+    #[test]
+    fn config_lock_ignores_writes_except_mute_and_unlock() {
+        let mut start = FakeDevice::seed_state(DeviceModel::Mvx2u);
+        start.locked = true;
+        start.gain_tenths = 240;
+        start.monitor_mix = 50;
+        let fake = FakeDevice::with_state(DeviceModel::Mvx2u, start);
+        let device = fake.open();
+
+        device.set_gain(300).expect("gain sent");
+        device.set_monitor_mix(80).expect("mix sent");
+        device.set_mute(true).expect("mute sent");
+
+        let state = device.get_state().expect("readback").state;
+        assert_eq!(state.gain_tenths, 240, "gain ignored while locked");
+        assert_eq!(state.monitor_mix, 50, "monitor mix ignored while locked");
+        assert!(state.muted, "mute still applies while locked");
+
+        let log = fake.log_since(0);
+        let sets: Vec<(&str, bool)> = log
+            .iter()
+            .filter_map(|p| match &p.kind {
+                PacketKind::Set {
+                    feature, applied, ..
+                } => Some((feature.as_str(), *applied)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sets,
+            [("GAIN", false), ("MONITOR_MIX", false), ("MUTE", true)]
+        );
+
+        // Unlocking applies, and writes after it apply too.
+        device.set_lock(false).expect("unlock");
+        device.set_gain(300).expect("gain after unlock");
+        let after = device.get_state().expect("readback").state;
+        assert!(!after.locked);
+        assert_eq!(after.gain_tenths, 300);
     }
 }

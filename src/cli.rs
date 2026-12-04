@@ -6,8 +6,8 @@
 //! format plus identity and mute, and only these settings are written. Every
 //! write is the `DeviceAction` the TUI would send, through `apply_action()`,
 //! and is refused first unless the TUI would send it right now
-//! (`App::offers()`), so gain in Auto Level mode or under Gain Lock never
-//! reaches the device.
+//! (`App::offers()`), so gain in Auto Level mode or under Gain Lock or Config
+//! Lock never reaches the device.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -758,14 +758,16 @@ fn refusal(app: &App, flag: &str, action: &DeviceAction) -> String {
     let model = app.device_model.display_name();
     let gain = matches!(action, DeviceAction::SetGain(_));
     let playback = matches!(action, DeviceAction::SetMv7PlaybackMix(_));
-    if gain && app.device_state.mode == InputMode::Auto {
+    if playback && !app.device_model.has_playback_mix() {
+        format!("{flag}: the {model} has no Playback Level.")
+    } else if app.config_locked() {
+        format!("{flag}: Config Lock is on. Turn it off in the TUI first.")
+    } else if gain && app.device_state.mode == InputMode::Auto {
         format!(
             "{flag}: the {model} is in Auto Level mode, which sets its own gain. Use --mode manual first."
         )
     } else if gain && app.gain_locked() {
         format!("{flag}: Gain Lock is on. Turn it off in the TUI first.")
-    } else if playback && !app.device_model.has_playback_mix() {
-        format!("{flag}: the {model} has no Playback Level.")
     } else if playback && app.playback_unread() {
         format!(
             "{flag}: the {model} didn't answer the Playback Level read, so it isn't \
@@ -1628,6 +1630,119 @@ mod tests {
                 assert_eq!(lines.len(), 1, "{model:?}: {lines:?}");
                 assert!(sent_mute(&packets, muted), "{model:?}: {packets:?}");
             }
+        }
+    }
+
+    #[test]
+    fn config_lock_refuses_settings_and_presets_but_allows_mute_and_json() {
+        for model in [DeviceModel::Mvx2u, DeviceModel::Mv7] {
+            let locked = DeviceState {
+                locked: true,
+                ..FakeDevice::seed_state(model)
+            };
+
+            // Each config-writing flag is refused before sending any write.
+            let cases = [
+                Request {
+                    gain: Some(Amount::To(30.0)),
+                    ..Request::default()
+                },
+                Request {
+                    mode: Some(ModeChoice::Auto),
+                    ..Request::default()
+                },
+                Request {
+                    monitor_mix: Some(Amount::To(80.0)),
+                    ..Request::default()
+                },
+            ];
+            for request in &cases {
+                let fake = FakeDevice::with_state(model, locked.clone());
+                let (result, lines, packets) = run_on(&fake, request);
+                let err = error_of(result);
+                assert!(err.contains("Config Lock is on"), "{model:?}: {err}");
+                assert!(lines.is_empty());
+                assert_eq!(writes(&packets), 0, "{model:?}: {packets:?}");
+            }
+
+            // In Auto mode with Config Lock on, --gain blames Config Lock rather
+            // than telling the user to run --mode manual (which is also locked).
+            let locked_auto = DeviceState {
+                mode: InputMode::Auto,
+                ..locked.clone()
+            };
+            let fake = FakeDevice::with_state(model, locked_auto);
+            let (result, _, packets) = run_on(
+                &fake,
+                &Request {
+                    gain: Some(Amount::To(30.0)),
+                    ..Request::default()
+                },
+            );
+            let err = error_of(result);
+            assert!(err.contains("Config Lock is on"), "{model:?}: {err}");
+            assert_eq!(writes(&packets), 0);
+
+            // --preset is refused before writing.
+            let fake = FakeDevice::with_state(model, locked.clone());
+            let slot = PresetSlot::from_device_state("Saved", &locked, model);
+            let mut lines = Vec::new();
+            let result = execute(
+                &Request {
+                    preset: Some(1),
+                    ..Request::default()
+                },
+                Some((0, slot)),
+                fake.open(),
+                &mut |line| lines.push(line.to_owned()),
+            );
+            let err = error_of(result);
+            assert!(err.contains("Config Lock is on"), "{model:?}: {err}");
+            assert!(lines.is_empty());
+            assert_eq!(writes(&fake.log_since(0)), 0);
+
+            // --json and --mute on still succeed.
+            let fake = FakeDevice::with_state(model, locked.clone());
+            let (result, _, _) = run_on(
+                &fake,
+                &Request {
+                    json: true,
+                    ..Request::default()
+                },
+            );
+            assert!(result.is_ok(), "{model:?}");
+
+            let fake = FakeDevice::with_state(model, locked.clone());
+            let (result, lines, packets) = run_on(
+                &fake,
+                &Request {
+                    mute: Some(MuteAction::On),
+                    ..Request::default()
+                },
+            );
+            assert!(result.is_ok(), "{model:?}");
+            assert_eq!(lines, ["Mute → ON"]);
+            assert!(sent_mute(&packets, true));
+
+            // Combined --mute on --gain 30 mutes first, then refuses --gain.
+            let fake = FakeDevice::with_state(model, locked);
+            let (result, lines, packets) = run_on(
+                &fake,
+                &Request {
+                    mute: Some(MuteAction::On),
+                    gain: Some(Amount::To(30.0)),
+                    ..Request::default()
+                },
+            );
+            let err = error_of(result);
+            assert!(err.contains("Config Lock is on"), "{model:?}: {err}");
+            assert!(
+                err.ends_with("Applied before it: --mute. Not sent: --gain."),
+                "{model:?}: {err}"
+            );
+            assert_eq!(lines, ["Mute → ON"]);
+            assert!(sent_mute(&packets, true));
+            assert_eq!(writes(&packets), 1);
         }
     }
 }

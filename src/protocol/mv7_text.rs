@@ -586,8 +586,10 @@ fn apply_block(id: &str, data: &str, state: &mut DeviceState) -> bool {
 /// A stand-in for the MV7 command shell, for the fake device in `fake_hid.rs`.
 /// It answers the commands shurectl sends the way the protocol notes describe:
 /// `name=value`, `block <id> <data>`, `[Failed]` for an unknown command or a
-/// gain that changes nothing, and `Locked` for a gain in Auto Level. It does
-/// not model the side effects of `dspMode` (EQ and compressor resets).
+/// gain that changes nothing, and `Locked` for a gain in Auto Level or a config
+/// write while Config Lock is on (Config Lock rejecting USB writes is
+/// unconfirmed on hardware). It does not model the side effects of `dspMode`
+/// (EQ and compressor resets).
 #[cfg(any(test, feature = "qa"))]
 pub mod shell {
     use std::collections::BTreeMap;
@@ -641,12 +643,20 @@ pub mod shell {
 
         /// Store a SET line without the checks `answer()` makes.
         fn store(&mut self, line: &str) {
-            // Seeding a locked Auto Level state must still store the gain.
+            // Seeding a locked or Auto Level state must still store every setting.
             let mode = self.values.remove(DSP_MODE);
+            let lock = self.values.remove(LOCK);
             self.answer(line);
             if let Some(mode) = mode {
                 self.values.entry(DSP_MODE.into()).or_insert(mode);
             }
+            if let Some(lock) = lock {
+                self.values.entry(LOCK.into()).or_insert(lock);
+            }
+        }
+
+        fn is_locked(&self) -> bool {
+            self.values.get(LOCK).map(String::as_str) == Some(ON)
         }
 
         /// The reply line to one command line (without its newline).
@@ -658,6 +668,13 @@ pub mod shell {
             match (name, arg) {
                 (GET_BLOCK, Some(id)) => self.block_reply(id),
                 (SET_BLOCK, Some(arg)) => match arg.split_once(' ') {
+                    Some((id, _))
+                        if [BLOCK_COMPRESSOR, BLOCK_LIMITER, BLOCK_EQ, BLOCK_MONITOR_MIX]
+                            .contains(&id)
+                            && self.is_locked() =>
+                    {
+                        LOCKED_REPLY.into()
+                    }
                     // As for gain, the mic answers [Failed] to a Monitor Mix
                     // that changes nothing (`MIX_CURVE`'s 0–2% floor). Only
                     // Monitor Mix: for the other blocks it is assumed, and the
@@ -687,12 +704,21 @@ pub mod shell {
                 (INPUT_GAIN, Some(value)) => self.set_gain(value),
                 (DSP_MODE, Some(value)) => match value.parse::<u8>() {
                     Ok(number) if (DSP_MODE_MANUAL..=DSP_MODE_MAX).contains(&number) => {
-                        self.set_value(DSP_MODE, value)
+                        if self.is_locked() {
+                            LOCKED_REPLY.into()
+                        } else {
+                            self.set_value(DSP_MODE, value)
+                        }
                     }
                     _ => FAILED_REPLY.into(),
                 },
-                (MIC_MUTE | LOCK | METER_MODE | DIM_MODE, Some(value @ (ON | OFF))) => {
-                    self.set_value(name, value)
+                (MIC_MUTE | LOCK, Some(value @ (ON | OFF))) => self.set_value(name, value),
+                (METER_MODE | DIM_MODE, Some(value @ (ON | OFF))) => {
+                    if self.is_locked() {
+                        LOCKED_REPLY.into()
+                    } else {
+                        self.set_value(name, value)
+                    }
                 }
                 (_, Some(_)) => FAILED_REPLY.into(),
             }
@@ -719,7 +745,7 @@ pub mod shell {
                 .get(DSP_MODE)
                 .and_then(|mode| mode.parse::<u8>().ok())
                 .is_none_or(|mode| mode == DSP_MODE_MANUAL);
-            if !manual {
+            if !manual || self.is_locked() {
                 return LOCKED_REPLY.into();
             }
             let snapped = snap_gain(gain_tenths);
@@ -1155,5 +1181,35 @@ mod tests {
         assert!(setting_changes(&current, &target, true).is_empty());
         target.gain_tenths = 210;
         assert_eq!(labels(&setting_changes(&current, &target, true)), ["Gain"]);
+    }
+
+    #[test]
+    fn shell_rejects_config_writes_while_locked_but_allows_mute_and_unlock() {
+        let mut seeded = manual_state();
+        seeded.locked = true;
+        seeded.gain_tenths = 240;
+        seeded.led_night_mode = true;
+        let mut sh = shell::Shell::new(&seeded);
+
+        // Seeding a locked state still stored every setting.
+        assert_eq!(sh.answer("lock"), "lock=on");
+        assert_eq!(sh.answer("dimMode"), "dimMode=on");
+        assert_eq!(sh.answer("inputGain"), "inputGain=24.00dB");
+
+        // Config writes reply Locked and leave values unchanged.
+        assert_eq!(sh.answer("inputGain 30.0"), LOCKED_REPLY);
+        assert_eq!(sh.answer("dspMode 1"), LOCKED_REPLY);
+        assert_eq!(sh.answer("setBlock 19 00000002"), LOCKED_REPLY);
+        assert_eq!(sh.answer("setBlock 22 0000000000000000"), LOCKED_REPLY);
+        assert_eq!(sh.answer("setBlock 31 00000001"), LOCKED_REPLY);
+        assert_eq!(sh.answer("meterMode off"), LOCKED_REPLY);
+        assert_eq!(sh.answer("dimMode off"), LOCKED_REPLY);
+        assert_eq!(sh.answer("inputGain"), "inputGain=24.00dB");
+        assert_eq!(sh.answer("dimMode"), "dimMode=on");
+
+        // Mute and unlock still succeed, and config writes work after unlock.
+        assert_eq!(sh.answer("micMute on"), "micMute=on");
+        assert_eq!(sh.answer("lock off"), "lock=off");
+        assert_eq!(sh.answer("inputGain 30.0"), "inputGain=30.00dB");
     }
 }

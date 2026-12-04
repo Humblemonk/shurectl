@@ -1,0 +1,29 @@
+{"scenario": "config-lock-blocks-changes", "models": ["mvx2u", "mv7"]}
+{"click_on": "Manual"}
+{"expect": {"state": {"mode": "Manual"}}}
+{"click_on": "Config Lock:"}
+{"key": "Enter"}
+{"expect": {"focus": "Lock", "state": {"locked": true}, "status": "Device locked.", "status_is_error": false, "screen_contains": "LOCKED", "style": {"text": "LOCKED", "fg": "C_WARN"}}}
+{"click_on": "Gain"}
+{"expect": {"focus": "Gain", "no_packets": true, "screen_contains": ["🔒", "locked", "⚠ Changes ignored"]}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "status_is_error": true, "status": "Config Lock is on"}}
+{"click_on": "Monitor Mix"}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"monitor_mix": 0}, "status_is_error": true, "status": "Config Lock is on"}}
+{"click_on": "Input Mode"}
+{"key": "Enter"}
+{"expect": {"no_packets": true, "focus": "Mode", "state": {"mode": "Manual"}, "status_is_error": true, "status": "Config Lock is on"}}
+{"click_on": "Mute:"}
+{"key": "Enter"}
+{"expect": {"focus": "Mute", "state": {"muted": true}, "status": "Mute → ON", "status_is_error": false}}
+{"click_on": "EQ"}
+{"key": "Enter"}
+{"expect": {"tab": "Eq", "no_packets": true, "status_is_error": true, "status": "Config Lock is on"}}
+{"click_on": "Main"}
+{"click_on": "Config Lock:"}
+{"key": "Enter"}
+{"expect": {"focus": "Lock", "state": {"locked": false}, "status": "Device unlocked.", "status_is_error": false}}
+{"click_on": "Gain"}
+{"key": "Left"}
+{"expect": {"status_is_error": false, "status": "Gain →"}}

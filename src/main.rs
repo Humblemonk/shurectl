@@ -64,7 +64,7 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend, layout::Position};
 
-use app::{App, DeviceAction, STATE_UNREAD_HINT, WAITING_FOR_DEVICE};
+use app::{App, CONFIG_LOCKED_HINT, DeviceAction, STATE_UNREAD_HINT, WAITING_FOR_DEVICE};
 use cli::{Amount, ModeChoice, MuteAction};
 use device::{Live, ShureDevice};
 use meter::{InputTarget, MeterStatus, start_meter};
@@ -122,7 +122,7 @@ struct Cli {
     mode: Option<ModeChoice>,
 
     /// Set the gain in dB without launching the TUI (Manual mode, Gain Lock
-    /// off), or move it +N/-N steps, as the arrow keys do.
+    /// and Config Lock off), or move it +N/-N steps, as the arrow keys do.
     #[arg(long, value_name = "DB_OR_STEPS", allow_hyphen_values = true,
           value_parser = cli::parse_amount, conflicts_with_all = ["list", "demo"])]
     gain: Option<Amount>,
@@ -1272,6 +1272,10 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
     let lost = app
         .shown_disconnected()
         .then(|| (app.device_state.clone(), app.focus));
+    // And while Config Lock is on, with Mute and Config Lock itself open.
+    let config_locked = app
+        .config_locked()
+        .then(|| (app.device_state.clone(), app.focus));
     let action = key_action(app, code, mods)?;
     if let Some((state, focus)) = lost
         && refused_while_disconnected(app, &action)
@@ -1281,15 +1285,23 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
         app.set_err(app.disconnected_refusal());
         return None;
     }
-    match unread {
-        Some((state, focus)) if !reads_no_state(&action) => {
-            app.device_state = state;
-            app.focus = focus;
-            app.set_err(STATE_UNREAD_HINT);
-            None
-        }
-        Some(_) | None => Some(action),
+    if let Some((state, focus)) = unread
+        && !reads_no_state(&action)
+    {
+        app.device_state = state;
+        app.focus = focus;
+        app.set_err(STATE_UNREAD_HINT);
+        return None;
     }
+    if let Some((state, focus)) = config_locked
+        && refused_while_config_locked(app, &action)
+    {
+        app.device_state = state;
+        app.focus = focus;
+        app.set_err(CONFIG_LOCKED_HINT);
+        return None;
+    }
+    Some(action)
 }
 
 /// While the too-small notice hides what a key would change, keys only quit:
@@ -1342,6 +1354,12 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
             // open with what was typed, for an Enter once it reconnects.
             KeyCode::Enter if device_name && app.shown_disconnected() => {
                 app.set_err(app.disconnected_refusal());
+            }
+            KeyCode::Enter if device_name && app.state_unread => {
+                app.set_err(STATE_UNREAD_HINT);
+            }
+            KeyCode::Enter if device_name && app.config_locked() => {
+                app.set_err(CONFIG_LOCKED_HINT);
             }
             KeyCode::Enter if device_name => {
                 app.editing_device_name = false;
@@ -1465,16 +1483,23 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                 return None;
             }
             // Neither can go until the settings are read (`reads_no_state()`),
-            // nor while the device is shown disconnected
-            // (`refused_while_disconnected()`), so don't start one only to
-            // refuse it at the end, losing what was typed.
-            if matches!(app.focus, app::Focus::DeviceName | app::Focus::FactoryReset) {
+            // while disconnected (`refused_while_disconnected()`), or under
+            // Config Lock, so don't start one only to refuse it at the end,
+            // losing what was typed.
+            let actionable_info = (app.focus == app::Focus::DeviceName
+                && app.device_model.has_device_rename())
+                || (app.focus == app::Focus::FactoryReset && app.supports_factory_reset());
+            if actionable_info {
                 if app.shown_disconnected() {
                     app.set_err(app.disconnected_refusal());
                     return None;
                 }
                 if app.state_unread {
                     app.set_err(STATE_UNREAD_HINT);
+                    return None;
+                }
+                if app.config_locked() {
+                    app.set_err(CONFIG_LOCKED_HINT);
                     return None;
                 }
             }
@@ -1562,6 +1587,10 @@ fn apply_action(
     }
     if app.state_unread && !reads_no_state(&action) {
         app.set_err(STATE_UNREAD_HINT);
+        return;
+    }
+    if refused_while_config_locked(app, &action) {
+        app.set_err(CONFIG_LOCKED_HINT);
         return;
     }
     if matches!(action, DeviceAction::SetMv6MuteBtnDisable(_))
@@ -2524,6 +2553,20 @@ fn reopen_failed_status(model: DeviceModel, e: &anyhow::Error) -> String {
 /// dead handle it fails as before. Reconnects, `r` and preset files go on.
 fn refused_while_disconnected(app: &App, action: &DeviceAction) -> bool {
     if !app.shown_disconnected() || matches!(action, DeviceAction::SetMute(_)) {
+        return false;
+    }
+    match action_kind(action) {
+        ActionKind::FixedWrite | ActionKind::Write | ActionKind::Writes => true,
+        ActionKind::Connection | ActionKind::PresetFile | ActionKind::SavePreset => false,
+    }
+}
+
+/// Whether `action` writes a device setting while Config Lock is on. Mute and
+/// Config Lock itself stay open so the mic can always be muted or unlocked;
+/// readbacks and host-side preset files are unaffected.
+fn refused_while_config_locked(app: &App, action: &DeviceAction) -> bool {
+    if !app.config_locked() || matches!(action, DeviceAction::SetMute(_) | DeviceAction::SetLock(_))
+    {
         return false;
     }
     match action_kind(action) {
@@ -5408,5 +5451,91 @@ mod tests {
             "preset loads changed; rerun with UPDATE_GOLDEN=1 if intended:\n{}",
             diff.join("\n")
         );
+    }
+
+    #[test]
+    fn config_lock_refuses_flatten_eq_rename_and_apply_action() {
+        let mut start = FakeDevice::seed_state(DeviceModel::Mvx2u);
+        start.locked = true;
+        start.eq_bands[0].gain_db = 40;
+        let fake = FakeDevice::with_state(DeviceModel::Mvx2u, start.clone());
+        let mut device = Some(fake.open());
+        let mut app = App {
+            device_model: DeviceModel::Mvx2u,
+            device_state: start,
+            active_tab: app::Tab::Eq,
+            focus: app::Focus::EqGain(0),
+            ..App::default()
+        };
+        let before_log = fake.log_since(0).len();
+
+        // `f` on EQ tab refuses and leaves bands untouched.
+        assert!(handle_key(&mut app, KeyCode::Char('f'), KeyModifiers::NONE).is_none());
+        assert_eq!(app.device_state.eq_bands[0].gain_db, 40);
+        assert!(app.status_is_error);
+        assert_eq!(app.status_message, CONFIG_LOCKED_HINT);
+
+        // Enter on DeviceName refuses before opening the editor.
+        app.active_tab = app::Tab::Info;
+        app.focus = app::Focus::DeviceName;
+        assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
+        assert!(!app.editing_device_name);
+        assert_eq!(app.status_message, CONFIG_LOCKED_HINT);
+
+        // apply_action() refuses config writes as defense-in-depth, sending nothing.
+        apply_action(&mut app, &mut device, DeviceAction::SetGain(300), None);
+        assert_eq!(app.status_message, CONFIG_LOCKED_HINT);
+        apply_action(&mut app, &mut device, DeviceAction::FlattenEq, None);
+        assert_eq!(app.status_message, CONFIG_LOCKED_HINT);
+        assert_eq!(fake.log_since(before_log).len(), 0);
+
+        // Mute and unlock still go through apply_action().
+        apply_action(&mut app, &mut device, DeviceAction::SetMute(true), None);
+        assert!(!app.status_is_error);
+        apply_action(&mut app, &mut device, DeviceAction::SetLock(false), None);
+        assert!(!app.status_is_error);
+        assert!(!fake.log_since(before_log).is_empty());
+
+        // On the MV7's Info tab (no rename or Factory Reset), Enter/Space while
+        // Config Lock is on must stay silent rather than emitting a lock error.
+        let mut mv7 = App {
+            device_model: DeviceModel::Mv7,
+            device_state: DeviceState {
+                locked: true,
+                ..FakeDevice::seed_state(DeviceModel::Mv7)
+            },
+            ..App::default()
+        };
+        mv7.select_tab(app::Tab::Info);
+        let before_status = mv7.status_message.clone();
+        for key in [KeyCode::Enter, KeyCode::Char(' ')] {
+            assert!(handle_key(&mut mv7, key, KeyModifiers::NONE).is_none());
+            assert!(!mv7.status_is_error, "{key:?}: {}", mv7.status_message);
+            assert_eq!(mv7.status_message, before_status, "{key:?}");
+        }
+
+        // While editing a device name, unread takes precedence over Config Lock
+        // and keeps the editor open with what was typed.
+        let mut editing = App {
+            device_model: DeviceModel::Mvx2u,
+            device_state: DeviceState {
+                locked: true,
+                ..FakeDevice::seed_state(DeviceModel::Mvx2u)
+            },
+            active_tab: app::Tab::Info,
+            focus: app::Focus::DeviceName,
+            editing_device_name: true,
+            name_draft: "Studio".into(),
+            state_unread: true,
+            ..App::default()
+        };
+        assert!(handle_key(&mut editing, KeyCode::Enter, KeyModifiers::NONE).is_none());
+        assert!(editing.editing_device_name);
+        assert_eq!(editing.name_draft, "Studio");
+        assert_eq!(editing.status_message, STATE_UNREAD_HINT);
+        editing.state_unread = false;
+        assert!(handle_key(&mut editing, KeyCode::Enter, KeyModifiers::NONE).is_none());
+        assert!(editing.editing_device_name);
+        assert_eq!(editing.status_message, CONFIG_LOCKED_HINT);
     }
 }

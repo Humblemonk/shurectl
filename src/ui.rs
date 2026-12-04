@@ -979,13 +979,14 @@ fn option_strip(
 }
 
 /// Renders the manual Gain gauge, shared by every model. The locked styling
-/// follows `App::gain_locked()`, the same check that makes adjust_focused() ignore ←/→.
+/// follows `App::gain_locked()` or `App::config_locked()`, the same checks that
+/// make `adjust_focused()` refuse ←/→.
 fn draw_gain_gauge(f: &mut UiFrame, app: &App, area: Rect) {
     f.control(area, Focus::Gain);
     let gain_focused = app.focus == Focus::Gain;
     let gain = app.device_state.gain_tenths;
     let max = app.device_model.max_gain_tenths();
-    let gain_locked = app.gain_locked();
+    let gain_locked = app.gain_locked() || app.config_locked();
     let title = with_hint(
         vec![
             Span::styled("  Gain  ", focused_style(gain_focused)),
@@ -1698,6 +1699,8 @@ fn draw_gain_check_card(f: &mut UiFrame, app: &App, check: &GainCheck, area: Rec
                     ]);
                     if app.gain_locked() {
                         lines.push(note("Turn Gain Lock off first.", C_WARN));
+                    } else if app.config_locked() {
+                        lines.push(note("Turn Config Lock off first.", C_WARN));
                     }
                     lines.push(match (gain == suggested, outcome.own_input) {
                         (true, _) => note("Set. Check again to confirm.", C_DIM),
@@ -4808,6 +4811,7 @@ mod tests {
                 };
                 app.device_state.mode = InputMode::Manual;
                 app.device_state.gain_tenths = 240;
+                app.device_state.locked = true;
                 app.device_state.mv6_gain_locked = true;
                 visit(&format!("{model:?} gain check {name}"), &app);
                 // On the system default input the suggestion warns instead.
