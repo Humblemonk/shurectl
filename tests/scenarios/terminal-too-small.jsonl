@@ -17,11 +17,14 @@
 {"expect": {"editing": true}}
 {"resize": [60, 20]}
 {"key": "q"}
+{"key": "q", "mods": "ctrl"}
 {"click": [10, 3]}
 {"expect": {"editing": true, "quit": false}}
 {"resize": [80, 24]}
 {"key": "Esc"}
 {"expect": {"editing": false, "screen_contains": "Preset 1", "no_packets": true}}
 {"resize": [60, 20]}
+{"key": "q", "mods": "ctrl"}
+{"expect": {"quit": false}}
 {"key": "q"}
 {"expect": {"quit": true}}

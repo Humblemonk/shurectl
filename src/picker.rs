@@ -125,9 +125,10 @@ impl Picker {
 
     /// The command a key asks for, after moving the selection.
     pub fn handle_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<Command> {
+        if crate::is_quit_key(code, mods) {
+            return Some(Command::Quit);
+        }
         match code {
-            KeyCode::Char('q') | KeyCode::Char('Q') => Some(Command::Quit),
-            KeyCode::Char('c') if mods.contains(KeyModifiers::CONTROL) => Some(Command::Quit),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.selected = self.selected.saturating_sub(1);
                 None
@@ -211,15 +212,41 @@ mod tests {
     #[test]
     fn quit_and_rescan_keys() {
         let mut picker = Picker::new(sample_rows());
-        assert_eq!(
-            picker.handle_key(KeyCode::Char('q'), NONE),
-            Some(Command::Quit)
-        );
-        assert_eq!(
-            picker.handle_key(KeyCode::Char('c'), KeyModifiers::CONTROL),
-            Some(Command::Quit)
-        );
-        assert_eq!(picker.handle_key(KeyCode::Char('c'), NONE), None);
+        for (code, mods) in [
+            (KeyCode::Char('q'), NONE),
+            (KeyCode::Char('Q'), KeyModifiers::SHIFT),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL),
+            (KeyCode::Char('C'), KeyModifiers::CONTROL),
+        ] {
+            assert_eq!(
+                picker.handle_key(code, mods),
+                Some(Command::Quit),
+                "expected quit for ({code:?}, {mods:?})"
+            );
+        }
+        for (code, mods) in [
+            (KeyCode::Char('q'), KeyModifiers::CONTROL),
+            (KeyCode::Char('q'), KeyModifiers::ALT),
+            (KeyCode::Char('c'), NONE),
+            (
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            ),
+            (
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            (
+                KeyCode::Char('C'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+        ] {
+            assert_eq!(
+                picker.handle_key(code, mods),
+                None,
+                "unexpected quit for ({code:?}, {mods:?})"
+            );
+        }
         assert_eq!(
             picker.handle_key(KeyCode::Char('r'), NONE),
             Some(Command::Rescan)
