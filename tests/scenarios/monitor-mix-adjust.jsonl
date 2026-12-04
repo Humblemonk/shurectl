@@ -5,6 +5,9 @@
 {"expect": {"status": "→ 10%", "status_is_error": false, "state": {"monitor_mix": 10}, "screen_contains": "10%"}}
 {"key": "Right", "repeat": 100}
 {"expect": {"status": "→ 100%", "state": {"monitor_mix": 100}}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"monitor_mix": 100}}}
 {"key": "Left", "repeat": 100}
-{"key": "Left"}
 {"expect": {"status": "→ 0%", "state": {"monitor_mix": 0}}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "state": {"monitor_mix": 0}}}
