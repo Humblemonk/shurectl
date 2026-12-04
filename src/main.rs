@@ -737,6 +737,14 @@ fn start_device_meter(app: &mut App, dev: Option<&ShureDevice>) -> Option<cpal::
     }
 }
 
+/// Forget buffered meter readings so a stopped meter shows `---` at once
+/// instead of holding the old input's last peak for up to 3 s.
+fn clear_peak_window(app: &App) {
+    if let Ok(mut window) = app.peak_window.lock() {
+        window.clear();
+    }
+}
+
 fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
@@ -789,12 +797,9 @@ fn run_event_loop(
         // no reading rather than whatever input the system moves the stream to.
         if was_connected && !app.device_connected {
             *meter_stream = None;
-            app.meter_input = None;
-            // Without this the bar and "pk" would show the old input's last
-            // readings for up to 3 s.
-            if let Ok(mut window) = app.peak_window.lock() {
-                window.clear();
-            }
+            // Clear again after the stream drops, so a callback that ran during
+            // `step()` cannot leave the old input's last reading for up to 3 s.
+            clear_peak_window(app);
         }
         // A device back from lost has its input back too, however it came back.
         if !was_connected && app.device_connected {
@@ -1117,8 +1122,9 @@ impl LoopState {
 /// below the minimum size only the notice is on screen, so keys only quit and
 /// mouse events are dropped, as they are when writing a pending wheel
 /// adjustment changed the screen they were aimed at. Mute, mode, gain and the monitor levels are read
-/// every `LIVE_POLL_INTERVAL` (`poll_live()`), and a running gain check takes
-/// the meter's peak.
+/// every `LIVE_POLL_INTERVAL` (`poll_live()`), losing the device clears the
+/// meter's input and buffered readings, and a running gain check takes the
+/// meter's peak.
 /// `now` is passed in so the `--qa` harness can run the
 /// same code on a fake clock.
 fn step(
@@ -1130,6 +1136,7 @@ fn step(
     now: Instant,
     loop_state: &mut LoopState,
 ) {
+    let was_connected = app.device_connected;
     let queued = event.is_some();
     if let Some(event) = event {
         let scroll_target = match event {
@@ -1261,6 +1268,14 @@ fn step(
     if poll_due {
         loop_state.last_presence_poll = now;
         poll_presence(app, device, &mut loop_state.seen_back);
+    }
+
+    // The device's input leaves with it: drop its Info row and buffered
+    // readings so the bar and "pk" clear at once, in `--qa` too.
+    // `run_event_loop()` drops the cpal stream and clears once more after it.
+    if was_connected && !app.device_connected {
+        app.meter_input = None;
+        clear_peak_window(app);
     }
 
     // After the polls, so a check stops on the gain or mode they just read.
@@ -3873,6 +3888,75 @@ mod tests {
         );
         assert!(!status.contains("Gain →"), "{status}");
         assert_eq!(status.matches(STATE_UNREAD_HINT).count(), 1, "{status}");
+    }
+
+    /// Losing the device inside `step()` clears `meter_input` and `peak_window`
+    /// straight away (for `--qa` as well as the real event loop), whether the
+    /// loss is found by a write, a poll, or an `r` whose reopen then fails.
+    #[test]
+    fn disconnecting_in_step_clears_meter_readings_and_input() {
+        for case in ["write", "poll", "refresh_unopenable"] {
+            let fake = FakeDevice::new(DeviceModel::Mvx2u);
+            let mut device = Some(fake.open());
+            let mut app = App {
+                device_model: DeviceModel::Mvx2u,
+                focus: app::Focus::Gain,
+                meter_input: Some(meter::MeterInput::Device("Shure MVX2U".into())),
+                ..App::default()
+            };
+            load_initial_state(&mut app, device.as_ref());
+            let now = Instant::now();
+            app.peak_window.lock().expect("lock").push(now, -80);
+            let hits = mouse::HitMap::default();
+            let mut loop_state = LoopState::new(now);
+
+            let (event, at) = match case {
+                "write" => {
+                    fake.unplug();
+                    (
+                        Some(Event::Key(crossterm::event::KeyEvent::new(
+                            KeyCode::Right,
+                            KeyModifiers::NONE,
+                        ))),
+                        Duration::ZERO,
+                    )
+                }
+                "poll" => {
+                    fake.unplug();
+                    (None, LIVE_POLL_INTERVAL)
+                }
+                _ => {
+                    // Dead handle whose reopen fails with a non-disconnect
+                    // error takes `reconnect()`'s `mark_never_read()` branch
+                    // instead of `forget_on_loss()`.
+                    fake.unplug();
+                    fake.replug();
+                    fake.faults_mut(|faults| faults.fail_open = true);
+                    (
+                        Some(Event::Key(crossterm::event::KeyEvent::new(
+                            KeyCode::Char('r'),
+                            KeyModifiers::NONE,
+                        ))),
+                        Duration::ZERO,
+                    )
+                }
+            };
+            step(
+                &mut app,
+                &mut device,
+                &hits,
+                true,
+                event,
+                now + at,
+                &mut loop_state,
+            );
+
+            assert!(!app.device_connected, "{case}");
+            assert!(app.meter_input.is_none(), "{case}");
+            let pw = app.peak_window.lock().expect("lock");
+            assert!(pw.short.max(now + at).is_none(), "{case}: short");
+            assert!(pw.long.max(now + at).is_none(), "{case}: long");
+        }
     }
 
     /// A write pushes the next live poll a second past when it ended, so a
