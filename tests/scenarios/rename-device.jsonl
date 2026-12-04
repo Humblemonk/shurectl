@@ -13,3 +13,8 @@
 {"type": "Desk é2q"}
 {"key": "Enter"}
 {"expect": {"set": {"feature": "DEVICE_NAME", "value": "Desk 2q"}, "state": {"device_name": "Desk 2q"}, "status": "Renamed device to \"Desk 2q\".", "quit": false}}
+{"key": "Enter"}
+{"key": "Backspace", "repeat": 31}
+{"type": "   "}
+{"key": "Enter"}
+{"expect": {"editing": false, "state": {"device_name": "Desk 2q"}, "status": "The device name can't be empty.", "status_is_error": true, "no_packets": true}}

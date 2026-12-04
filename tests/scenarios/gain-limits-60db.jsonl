@@ -3,5 +3,9 @@
 {"expect": {"focus": "Gain"}}
 {"key": "Right", "repeat": 40}
 {"expect": {"status": "Gain → 60 dB", "set": {"feature": "GAIN", "value": 600}, "state": {"gain_tenths": 600}, "screen_contains": "60 dB / 60 dB"}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "state": {"gain_tenths": 600}}}
 {"key": "Left", "repeat": 70}
 {"expect": {"status": "Gain → 0 dB", "set": {"feature": "GAIN", "value": 0}, "state": {"gain_tenths": 0}}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "state": {"gain_tenths": 0}}}

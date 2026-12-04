@@ -31,8 +31,8 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 - Presets: an empty slot; name length limit; `s` and `d` on the name row; loading while
   disconnected. (Which SETs each load sends, in what order, is `preset_loads_match_golden`
   in `main.rs`.)
-- Info: device name length limit; Tab or `q` while Factory Reset is armed; the MV7 Info
-  tab has nothing focusable; the help overlay matches the readme key table
+- Info: device name length limit; Tab or `q` while Factory Reset is armed; the help overlay
+  matches the readme key table
 
 ## Navigation and app shell
 
@@ -45,13 +45,15 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `help-overlay` | all | fake, demo | `?` opens and closes help, Esc closes it, and keys and clicks behind it do nothing |
 | `mouse-click-targets` | all | fake, demo | Every control's click region focuses that control and sends nothing, at sizes from 80x24 (the minimum) to 120x50 |
 | `terminal-too-small` | all | fake, demo | Below 80x24 only the size notice draws: keys, clicks and the wheel change nothing, `q` is typed into a name being edited rather than quitting, and `q` quits otherwise |
+| `terminal-too-small-cut-short` | all | fake | Below 80x24 after a failed reconnect cut a name edit short, `q`/`Q` don't quit and `Esc` leaves keys held back until the terminal fits again and `Esc` clears it |
 | `mouse-wheel-adjusts-gain` | all but MV7 | fake | The wheel over Gain steps it ±1 dB; the wheel over Mode only focuses it |
 | `mouse-click-selects-option` | all | fake | A click on the active pill of the focused Input Mode strip, or on its label, sends nothing; a click on the other pill switches to it |
 | `quit` | all | fake, demo | `q` quits without sending anything |
 | `quit-ctrl-c` | all | fake, demo | Ctrl-C quits |
 | `demo-starts-like-shurectl-demo` | all | demo | Demo mode starts where `--demo` does (Auto Level, 36 dB, "Demo mode" status, no serial), switches to Manual and steps gain down from 36 dB |
 | `mouse-click-targets-dynamics` | all | fake | The same click-target check on the Dynamics tab, at 120x40 and 80x24 |
-| `meter-peak-hold-expires` | all | fake | The level bar follows the newest peak for 0.3 s and the `pk` readout holds the loudest for 3 s, on the harness's fake clock |
+| `meter-peak-hold-expires` | all | fake | The level bar follows the newest peak for 0.3 s, the `pk` readout holds the loudest for 3 s on the harness's fake clock, and full scale formats as `0.0 dBFS` / `pk 0.0` without a `+` sign |
+| `meter-clears-on-disconnect` | all | fake | Unplugging clears the level bar and `pk` readout immediately on a failed write or poll, without waiting for the rolling windows to expire, and reconnecting doesn't bring the old reading back |
 | `harness-demo-skips-no-packets` | all | fake, demo | Harness: `no_packets` is a packet check, skipped in demo mode rather than failed |
 | `harness-mv7-demo-has-no-device-name` | MV7 | fake, demo | Harness: the MV7 Info tab shows no device name, as the MV7 has none |
 
@@ -68,10 +70,10 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `playback-level-follows-the-device` | MVX2U Gen 2, MV6 Gen 2, MV7+ | fake | A Playback Level changed elsewhere shows within a second (not polled on the MV6, whose GET is unconfirmed, #99) |
 | `mute-poll-finds-the-device-gone` | all | fake | Unplugged at 0.5 s, the device shows as disconnected by the mute poll at 1 s, before the 2 s presence poll |
 | `gain-adjust` | all but MV7 | fake | ←/→ step gain by 1 dB and send GAIN |
-| `gain-limits-60db` | MVX2U, MVX2U Gen 2 | fake | Gain clamps at 0 and 60 dB |
-| `gain-limits-36db` | MV6, MV6 Gen 2, MV7, MV7+ | fake | Gain clamps at 0 and 36 dB |
+| `gain-limits-60db` | MVX2U, MVX2U Gen 2 | fake | Gain clamps at 0 and 60 dB, and sends nothing past either end |
+| `gain-limits-36db` | MV6, MV6 Gen 2, MV7, MV7+ | fake | Gain clamps at 0 and 36 dB, sends nothing past either end while connected, and still explains why a press at a limit is refused while unread or disconnected |
 | `gain-lock-blocks-gain` | MV6, MV6 Gen 2, MVX2U Gen 2 | fake | Gain Lock sends GAIN_LOCK and shows LOCKED; ←/→ on Gain then send nothing |
-| `monitor-mix-adjust` | all | fake, demo | Monitor Mix (Mic Level on some models) moves 1% per press and clamps at 0 and 100% |
+| `monitor-mix-adjust` | all | fake, demo | Monitor Mix (Mic Level on some models) moves 1% per press, clamps at 0 and 100%, and sends nothing past either end |
 | `monitor-mix-packets` | MVX2U | fake, demo | The Gen 1 slider sends MONITOR_MIX |
 | `monitor-mic-playback-levels` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake, demo | Mic Level and Playback Level are separate controls that send MIC_LEVEL and PLAYBACK_LEVEL |
 | `mv7-monitor-mix-block` | MV7 | fake, demo | Monitor Mix at 10%, 50% and 100% sends the `setBlock 22` words from the usbmon captures |
@@ -82,7 +84,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `mv6-gen2-mic-preset` | MV6 Gen 2 | fake | Enter cycles Mic Preset through Speech, Singing and Instrument; ←/→ do nothing |
 | `mv6-gen2-mic-preset-click` | MV6 Gen 2 | fake, demo | A click on a Mic Preset pill selects that preset in one write, two pills away included; a click on the active one sends nothing |
 | `mode-auto-locks-eq` | MVX2U | fake | Switching to Auto sends MODE and shows EQ and Dynamics as locked (🔒) with the tab bar intact (the harness reads the drawn frame, not the backend's copy, which kept a stale cell after each 🔒), and Tab skips them |
-| `gain-check` | all | fake | `g` replaces the Summary with the Gain check card and sends nothing; after 10 s it shows the loudest peak and a gain to try, follows a gain set elsewhere, says "Heard nothing." without input, restarts on a gain change, `g` or Esc cancels, and leaving Manual stops it |
+| `gain-check` | all | fake | `g` replaces the Summary with the Gain check card and sends nothing; peaks during the 500 ms settle period are ignored; after 10 s it shows the loudest peak and a gain to try, follows a gain set elsewhere, says "Heard nothing." without input, restarts on a gain change, `g` or Esc cancels, and leaving Manual stops it |
 | `gain-check-from-the-meter` | MVX2U, MV7, MV7+ | fake | The Level meter comes right after Gain in the focus ring; Enter on it starts and cancels the gain check |
 | `gain-check-from-the-meter-gain-lock` | MVX2U Gen 2, MV6, MV6 Gen 2 | fake | The same, with Gain Lock between Gain and the Level meter |
 | `gain-check-stops` | all | fake | The gain check refuses to start while muted, and stops when the mic is muted or unplugged |
@@ -100,12 +102,12 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 
 | Scenario | Models | Runs in | Checks that |
 | --- | --- | --- | --- |
-| `eq-gen1-enable-bands` | MVX2U | fake | The EQ switch sends EQ (Enabled/Bypass) and each band's On switch sends its EQ_BAND_n_ENABLE |
+| `eq-gen1-enable-bands` | MVX2U | fake | The EQ switch highlights and shows its toggle hint when focused, sends EQ (Enabled/Bypass), and each band's On switch sends its EQ_BAND_n_ENABLE |
 | `eq-band-step-clamp` | MVX2U, MV6 Gen 2 | fake | ←/→ on the band selector send nothing; band gain steps 2 dB, clamps at +6/−8 dB; `f` flattens all five bands |
 | `eq-band-step-gen2` | MVX2U Gen 2 | fake | The same on the Gen 2, which steps 0.5 dB |
 | `eq-tone-steps` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake | Tone steps 10% between 100% Dark and 100% Bright and sends TONE; `f` doesn't touch it |
 | `mv6-gen2-tone-mode` | MV6 Gen 2 | fake, demo | Tone Mode switches between Simple (Tone slider) and Advanced (5-band EQ) and sends TONE_MODE |
-| `mv7-lock-eq-compressor` | MV7 | fake | Config Lock sends `lock on`/`off`; the EQ preset cycles four values (`setBlock 31`); the Compressor cycles four values (`setBlock 19`) |
+| `mv7-lock-eq-compressor` | MV7 | fake | Config Lock sends `lock on`/`off`; the EQ preset cycles four values (`setBlock 31`) and fits at 80x24; the Compressor cycles four values (`setBlock 19`) |
 
 ## Dynamics, Reverb and LED
 
@@ -122,6 +124,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `reverb-controls` | MV7+ | fake, demo | Reverb output, monitoring, type and intensity (clamped 0–100%) each send their feature |
 | `led-brightness` | MV7+ | fake, demo | Enter cycles LED brightness and sends LED_BRIGHTNESS |
 | `led-custom-rgb` | MV7+ | fake, demo | Pulsing with a Custom theme reveals R/G/B sliders that send LED_PULSING_COLOR; choosing Shure hides them |
+| `led-refresh-settles-focus` | MV7+ | fake | Refreshing while focused on a Pulsing Custom RGB slider moves focus off the hidden slider so `→` sends nothing and `↓` steps over visible controls, while `LedTheme` keeps focus |
 | `led-mv7-live-meter-night-mode` | MV7 | fake, demo | Live Meter and Night Mode render as boolean toggles (`● ON` / `○ OFF`, `[Enter] toggle`) and send `meterMode` and `dimMode` |
 
 ## Presets
@@ -129,6 +132,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | Scenario | Models | Runs in | Checks that |
 | --- | --- | --- | --- |
 | `preset-save-load-delete` | all | fake, demo | `s` saves the current settings, Enter and Enter in the load box load them back but leave mute alone (`r` reads it back), `d` deletes without sending |
+| `preset-auto-summary` | all | fake, demo | Saving in Auto Level shows `Auto` without the unused Manual gain on every model's preset card, and saving in Manual shows the gain without `Auto` |
 | `preset-load-confirm` | all | fake | Enter on Load opens the load box listing what would change (a gain set on the device) and sends nothing; Esc, another key, Cancel and a click on a slot's Load button behind it each cancel; a click on the box's text does nothing; the box's Load button loads; a matching preset says so |
 | `preset-load-confirm-phantom` | MVX2U, MVX2U Gen 2 | fake, demo | A preset that switches 48V on shows it in the caution colour, and cancelling sends nothing |
 | `preset-name-edit` | all | fake, demo | Renaming takes typed text including `q`; Ctrl-C doesn't quit while editing; Esc or clicking away cancels |
@@ -138,22 +142,24 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `preset-from-mvx2u-gen2-keeps-mv6-gen2-settings` | MV6 Gen 2 | fake | An MVX2U Gen 2 preset keeps the MV6 Gen 2's Mute Button and Denoiser level, which the Gen 2 doesn't have |
 | `preset-from-mv6-gen2-keeps-mvx2u-gen2-settings` | MVX2U Gen 2 | fake | An MV6 Gen 2 preset keeps the MVX2U Gen 2's Limiter and Compressor |
 | `preset-without-gain-lock-keeps-it` | MV6, MV6 Gen 2, MVX2U Gen 2 | fake | An MV7+ preset (no Gain Lock) unlocks to write the gain, then locks again |
+| `preset-unreadable-file-is-kept` | all | fake, demo | An unreadable preset file isn't saved over; `s` tells you to press `↓` then `d` from the name row (where `d` does nothing) or `d` from the actions row, `d` deletes it, and `s` then saves |
 
 ## Info tab and device lifecycle
 
 | Scenario | Models | Runs in | Checks that |
 | --- | --- | --- | --- |
 | `info-tab-readback` | all | fake | The Info tab shows the serial number and firmware read from the device |
+| `mv7-info-tab-inert` | MV7 | fake | The MV7 Info tab has no interactive controls: arrow keys, Enter and Space do nothing while connected, while settings are unread, and while disconnected |
 | `firmware-update-notice` | MVX2U Gen 2, MV6, MV6 Gen 2, MV7+ | fake | Once the archive lists newer firmware, the header shows the update badge; a click on it, `u`, or Enter on the Info tab's Firmware row opens the notice, which `u`, Esc or a click closes, sending nothing; unplugged, the badge and notice go, and the badge comes back on reconnect; with the update installed the badge goes and the row is no longer a focus stop |
 | `firmware-update-not-compared` | MVX2U Gen 1, MV7 | fake | Models the archive isn't checked for show no badge, no update on the Info tab, and `u` does nothing |
 | `firmware-update-demo` | all | demo | Demo mode has no firmware version, so no badge shows, `u` does nothing, and help leaves `u` out |
-| `rename-device` | all but MV7 | fake, demo | An empty device name is refused; a valid one sends DEVICE_NAME, without its non-ASCII characters |
+| `rename-device` | all but MV7 | fake, demo | Empty and whitespace-only device names are refused; a valid one sends DEVICE_NAME, without its non-ASCII characters |
 | `factory-reset-needs-two-enters` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake, demo | The first Enter only arms Factory Reset; moving focus or clicking cancels it; a second Enter sends it |
 | `factory-reset-reconnects` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | After a reset the device drops off, reconnects, and reads back factory state |
 | `unplug-replug` | all | fake | An unplug shows DISCONNECTED; replugging reconnects on the second poll or straight away on `r` |
-| `disconnected-refuses-writes-but-mute` | all | fake | While the device shows as disconnected, a gain step is refused with "Nothing sent", sending nothing and keeping the gain shown; Mute is still tried; `s` still saves; a preset load is refused before its box opens; after the reconnect a step goes through |
+| `disconnected-refuses-writes-but-mute` | all | fake | While the device shows as disconnected, a gain step is refused with "Nothing sent", sending nothing and keeping the gain shown; Mute is still tried; `s` still saves; a preset load is refused before its box opens; an already-open preset load box closes on disconnect and stays closed after automatic reconnect; after the reconnect a step goes through |
 | `disconnected-refuses-rename` | all but MV7 | fake | While disconnected, Enter on Device Name is refused before the editor opens; a rename already open keeps its text on Enter, and saves once the device reconnects |
-| `disconnected-refuses-factory-reset` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | While disconnected, Enter on Factory Reset is refused before it asks to confirm |
+| `disconnected-refuses-factory-reset` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | While disconnected, Enter on Factory Reset is refused before it asks to confirm; an already-armed Factory Reset disarms on disconnect and requires fresh confirmation after automatic reconnect |
 | `unplugged-after-failed-reopen-says-so` | all | fake | An `r` that loses the device and can't open it again says why; pressed again while another shurectl holds the lock, it still says it can't open the device, not that another shurectl has it; an unplug straight after says it was unplugged at the next poll |
 | `unseen-replug-shows-mute-off` | all | fake | A muted mic unplugged and plugged back in between presence polls, found by the live poll, shows Mute OFF until it reconnects, with a hint that doesn't say "plugged back in", and `s` still saves the settings read before; the reconnect then reads Muted again |
 | `replug-unopenable-shows-mute-off` | all | fake | A muted mic plugged back in that can't be opened shows "Settings not read" with Mute OFF, never Muted over a live mic, and the status says why while shurectl retries; unplugged then, it says so; it reconnects once it can be opened |
@@ -165,6 +171,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `mv7-unconfirmed-mute-shows-off` | mv7 | fake | A mute the MV7 neither confirms nor lets be read back shows as OFF with the state called unknown, never as Muted over a live mic |
 | `readback-unanswered-get-keeps-state` | all | fake | A GET left without a usable reply during `r` keeps that setting, not resetting gain to 36 dB |
 | `refresh-failed-read-keeps-settings` | all | fake | An `r` whose reads or reopen fail on a device still connected keeps the settings, tab and focus, shows Mute OFF, says to press `r`, and refuses steps until a read works; the next mute read says "Mute read: ON", not "changed on the device"; an `r` that loses the device and can't open it again shows the "Settings not read" screen, and says why it can't open it while it retries |
+| `editing-name-unread-hint-says-esc` | all but MV7 | fake | While a preset name is being edited, a mode change whose re-read fails and a mute change after it both say "press Esc, then r", since `r` would be typed into the name; after Esc, `r` refreshes |
 | `reconnect-cut-short-mute-read-says-esc` | all | fake | After a replug whose readback fails cuts a preset rename short, the first mute read says "Mute read: ON" with "press Esc, then r", `r` stays ignored until Esc, and then refreshes |
 | `readback-extra-ack-keeps-eq-band-5` | MVX2U Gen 2 | fake | After one ack too many, `r` reads EQ band 5's gain the first time: the readback drains queued input first |
 | `readback-extra-ack-keeps-serial` | MV6, MV7+ | fake | After one ack too many, `r` still reads the serial number: the readback drains queued input first |
