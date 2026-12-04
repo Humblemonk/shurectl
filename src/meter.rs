@@ -75,9 +75,22 @@ impl RollingWindow {
 
     /// The maximum value pushed within `keep_secs` of `now`, or `None` if none.
     pub fn max(&self, now: Instant) -> Option<i32> {
+        self.max_filtered(now, None)
+    }
+
+    /// The maximum value pushed at or after `since` and within `keep_secs` of
+    /// `now`, or `None` if none.
+    pub fn max_since(&self, now: Instant, since: Instant) -> Option<i32> {
+        self.max_filtered(now, Some(since))
+    }
+
+    fn max_filtered(&self, now: Instant, since: Option<Instant>) -> Option<i32> {
         self.samples
             .iter()
-            .filter(|&&(ts, _)| now.saturating_duration_since(ts).as_secs_f32() <= self.keep_secs)
+            .filter(|&&(ts, _)| {
+                since.is_none_or(|from| ts >= from)
+                    && now.saturating_duration_since(ts).as_secs_f32() <= self.keep_secs
+            })
             .map(|&(_, v)| v)
             .max()
     }
@@ -670,6 +683,25 @@ mod tests {
         w.push(t, -100);
         assert_eq!(w.max(t + Duration::from_millis(200)), Some(-100));
         assert!(w.max(t + Duration::from_millis(400)).is_none());
+    }
+
+    #[test]
+    fn rolling_window_max_since_excludes_earlier_samples() {
+        let mut w = RollingWindow::new(0.3);
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let since = at(500);
+        // Still inside the 0.3 s window at 500 ms, but timestamped before `since`.
+        w.push(at(400), 0);
+        w.push(at(499), -10);
+        assert_eq!(w.max_since(at(500), since), None);
+        // Exact boundary (`ts == since`) and later samples are included.
+        w.push(at(500), -224);
+        assert_eq!(w.max_since(at(600), since), Some(-224));
+        w.push(at(600), -180);
+        assert_eq!(w.max_since(at(650), since), Some(-180));
+        // Samples still expire once older than `keep_secs`, even after `since`.
+        assert_eq!(w.max_since(at(1_000), since), None);
     }
 
     // ── peak_dbfs_x10 ─────────────────────────────────────────────────────────

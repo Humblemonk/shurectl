@@ -593,16 +593,21 @@ impl App {
                 listening.own_input,
             )));
         }
-        let peak = self
-            .peak_window
-            .try_lock()
-            .ok()
-            .and_then(|window| window.short.max(now));
         let model = self.device_model;
-        if let Some(GainCheck::Listening(listening)) = &mut self.gain_check
-            && let Some(outcome) = listening.sample(now, peak, model)
-        {
-            self.gain_check = Some(GainCheck::Done(outcome));
+        if let Some(GainCheck::Listening(listening)) = &mut self.gain_check {
+            let peak_window = &self.peak_window;
+            if let Some(outcome) = listening.sample(
+                now,
+                |since| {
+                    peak_window
+                        .try_lock()
+                        .ok()
+                        .and_then(|window| window.short.max_since(now, since))
+                },
+                model,
+            ) {
+                self.gain_check = Some(GainCheck::Done(outcome));
+            }
         }
     }
 
@@ -3149,6 +3154,57 @@ mod tests {
         app.device_state.muted = false;
         app.toggle_gain_check();
         assert!(app.gain_check_listening().is_some());
+    }
+
+    /// Peaks arriving anywhere in the 500 ms settle period — including 200–499 ms,
+    /// which are still alive in the 0.3 s short window at t = 500 ms — must not
+    /// be counted, both on start and after a gain-change restart.
+    #[test]
+    fn gain_check_ignores_peaks_during_full_settle_window() {
+        use std::time::Duration;
+
+        let mut app = App::default();
+        app.device_state.mode = InputMode::Manual;
+        app.device_state.gain_tenths = 240;
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+
+        app.toggle_gain_check();
+        app.sample_gain_check(start);
+        {
+            let mut window = app.peak_window.lock().expect("lock peak_window");
+            window.push(at(400), 0);
+            window.push(at(499), -10);
+        }
+        app.sample_gain_check(at(500));
+        assert_eq!(
+            app.gain_check_listening().and_then(|l| l.loudest_x10),
+            None,
+            "peaks before SETTLE must not leak through PeakWindow::short"
+        );
+        {
+            let mut window = app.peak_window.lock().expect("lock peak_window");
+            window.push(at(500), -224);
+        }
+        app.sample_gain_check(at(600));
+        assert_eq!(
+            app.gain_check_listening().and_then(|l| l.loudest_x10),
+            Some(-224)
+        );
+
+        // Changing gain restarts the check with a fresh 500 ms settle window.
+        app.device_state.gain_tenths = 250;
+        app.sample_gain_check(at(1_000));
+        {
+            let mut window = app.peak_window.lock().expect("lock peak_window");
+            window.push(at(1_400), 0);
+        }
+        app.sample_gain_check(at(1_500));
+        assert_eq!(
+            app.gain_check_listening().and_then(|l| l.loudest_x10),
+            None,
+            "peaks during the restart settle window must also be excluded"
+        );
     }
 
     #[test]
