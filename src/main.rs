@@ -1346,7 +1346,7 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
             KeyCode::Enter if device_name => {
                 app.editing_device_name = false;
                 let name = std::mem::take(&mut app.name_draft);
-                if name.is_empty() {
+                if name.trim().is_empty() {
                     app.set_err("The device name can't be empty.");
                 } else {
                     return Some(DeviceAction::RenameDevice(name));
@@ -4750,6 +4750,23 @@ mod tests {
         assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
         assert!(!app.editing_device_name);
         assert!(app.status_is_error);
+
+        // Spaces alone are also rejected and leave the existing name intact.
+        app.device_state.device_name = "Studio".into();
+        app.status_is_error = false;
+        handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        for _ in 0.."Studio".len() {
+            handle_key(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        for _ in 0..3 {
+            handle_key(&mut app, KeyCode::Char(' '), KeyModifiers::NONE);
+        }
+        assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
+        assert!(!app.editing_device_name);
+        assert!(app.name_draft.is_empty());
+        assert!(app.status_is_error);
+        assert_eq!(app.status_message, "The device name can't be empty.");
+        assert_eq!(app.device_state.device_name, "Studio");
     }
 
     /// A preset name takes 40 characters of any kind, not 40 bytes, and an
