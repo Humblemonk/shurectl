@@ -15,9 +15,9 @@ use crate::protocol::DeviceModel;
 /// How long the check listens.
 pub const CHECK_SECS: u64 = 10;
 
-/// Peaks before this are left out: the meter's short window still holds up to
-/// 0.3 s from before the check, and the key that started it may click into
-/// the mic.
+/// Peaks timestamped before `started + SETTLE` are left out, so the key that
+/// started the check (or a gain step that restarted it) and anything still in
+/// the meter's short window from before don't count.
 const SETTLE: Duration = Duration::from_millis(500);
 
 /// The loudest peak to aim for, in dBFS × 10 (as the meter stores it): 12 dB
@@ -101,18 +101,21 @@ impl Listening {
             .div_ceil(1000) as u64
     }
 
-    /// Take the meter's current short-window peak (`None` when it holds
-    /// nothing recent), and return the outcome once `CHECK_SECS` have passed.
+    /// Sample the meter's short-window peak via `peak_since(settled_at)` once
+    /// `SETTLE` has passed (`None` when the window holds nothing recent at or
+    /// after `settled_at`), and return the outcome once `CHECK_SECS` have
+    /// passed.
     pub fn sample(
         &mut self,
         now: Instant,
-        peak_x10: Option<i32>,
+        peak_since: impl FnOnce(Instant) -> Option<i32>,
         model: DeviceModel,
     ) -> Option<Outcome> {
         let started = *self.started.get_or_insert(now);
         let elapsed = now.saturating_duration_since(started);
         if elapsed >= SETTLE
-            && let Some(peak) = peak_x10
+            && let Some(settled_at) = started.checked_add(SETTLE)
+            && let Some(peak) = peak_since(settled_at)
         {
             self.loudest_x10 = Some(self.loudest_x10.map_or(peak, |loudest| loudest.max(peak)));
         }
@@ -218,14 +221,36 @@ mod tests {
         let mut check = Listening::new(240, true);
         assert_eq!(check.seconds_left(start), CHECK_SECS);
         let model = DeviceModel::Mv6;
-        // A loud click while settling is left out.
-        assert!(check.sample(start, Some(0), model).is_none());
         let at = |ms| start + Duration::from_millis(ms);
-        assert!(check.sample(at(300), Some(0), model).is_none());
-        assert!(check.sample(at(600), Some(-224), model).is_none());
+        // While settling, the meter isn't sampled at all.
+        assert!(
+            check
+                .sample(start, |_| panic!("sampled before settle"), model)
+                .is_none()
+        );
+        assert!(
+            check
+                .sample(at(499), |_| panic!("sampled before settle"), model)
+                .is_none()
+        );
+        // Once settled, the cutoff passed to the sampler is `start + SETTLE`.
+        let mut saw_since = None;
+        assert!(
+            check
+                .sample(
+                    at(600),
+                    |since| {
+                        saw_since = Some(since);
+                        Some(-224)
+                    },
+                    model,
+                )
+                .is_none()
+        );
+        assert_eq!(saw_since, Some(start + SETTLE));
         assert_eq!(check.seconds_left(at(600)), 10);
         assert_eq!(check.seconds_left(at(9_100)), 1);
-        let outcome = check.sample(at(10_000), None, model).expect("done");
+        let outcome = check.sample(at(10_000), |_| None, model).expect("done");
         assert_eq!(outcome.loudest_x10, Some(-224));
         assert_eq!(outcome.advice, Advice::Change(340));
         assert!(!outcome.clipping());

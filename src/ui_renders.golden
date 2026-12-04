@@ -5,11 +5,11 @@ Mvx2u Manual adv=false muted=false locked=false Main band=0 Phantom 06eeb92584cf
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Lock 8d54f17792ed66ac
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Mode 87ddfbab2ec5e4e8
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Mute 7a3d6d1ff084a334
-Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqEnable 44380d0051291c85
+Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqEnable fdca286bb86e5d08
 Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandSelect b8c08f308026ba8f
 Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandEnable(0) 3df75425bdd2532d
 Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 07f875a749fda010
-Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqEnable 6aab3e6bcbbdf7f6
+Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqEnable 72c30c033c51ce31
 Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 27bcef6910603794
 Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandEnable(2) 5db717a81889a226
 Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqGain(2) 050c71ac344b7ef6
@@ -32,11 +32,11 @@ Mvx2u Manual adv=false muted=true locked=true Main band=0 Phantom 1ed7ec8223655e
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Lock 8834a8472f72e940
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Mode 394e889fcb90ee23
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Mute 180eac68a6ac8ac7
-Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable 44380d0051291c85
+Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable fdca286bb86e5d08
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandSelect b8c08f308026ba8f
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandEnable(0) 3df75425bdd2532d
 Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 07f875a749fda010
-Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqEnable 6aab3e6bcbbdf7f6
+Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqEnable 72c30c033c51ce31
 Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 27bcef6910603794
 Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandEnable(2) 5db717a81889a226
 Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqGain(2) 050c71ac344b7ef6
@@ -109,14 +109,14 @@ Mvx2u preset load matches 8a2d306e328561ce
 Mvx2u firmware update main 334e0b6ff7bac763
 Mvx2u firmware update info 38328d91fd5719fd
 Mvx2u firmware update notice 334e0b6ff7bac763
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Gain 39acbe594c6ced2e
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainLock 9bdc1c3a18ac9fd6
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainCheck 7688747cd64d71cd
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 MonitorMix fd9b1be1c4946af3
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 PlaybackMix ea88a24422c2f548
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Phantom 9dde98787a35f112
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mode bb806d478911b634
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mute eaff965ac3f169c8
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Gain 63ab51f18f58c9ff
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainLock fd2242365056ab37
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainCheck a4ee55930772e946
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 MonitorMix a1fb5054ead591ac
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 PlaybackMix 4359682d3f8a4fd5
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Phantom 5ca592ed5f1ed7d5
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mode 066efcb9857097f5
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mute 0bb5a23b996f8651
 Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqBandSelect 677e8a68d4f6a380
 Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 2104a61624909c75
 Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 5aaf15247d9802cb
@@ -134,16 +134,16 @@ Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetName(2)
 Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 FactoryReset 42aaa52571774b36
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Gain e38d5bad5ed33a0f
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainLock fbf7c3183e918ba0
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainCheck 55b0c3896df7cf38
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 MonitorMix 565430f98f529cc4
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 PlaybackMix b5ffd4cc91a1b64d
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Phantom 9e4b372ab2abfa25
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mode 7dd01418fc153403
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mute 95aa5e5febea313f
+Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 FactoryReset 4cdb50f6a47d9989
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Gain fe0665cabc7798b6
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainLock d1a1de0a49fe4c99
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainCheck 1b25106449eb949f
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 MonitorMix af00e6cff9ca60c3
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 PlaybackMix d2828934468a83d8
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Phantom 870ada7c7c5acdda
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mode d7df44a38eb83982
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mute 44351840087d02c6
 Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqBandSelect 677e8a68d4f6a380
 Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 2104a61624909c75
 Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 5aaf15247d9802cb
@@ -161,8 +161,8 @@ Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetName(2) 6
 Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 FactoryReset 42aaa52571774b36
+Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 FactoryReset 4cdb50f6a47d9989
 Mvx2uGen2 Auto adv=false muted=false locked=false Main band=0 Mode 29b74a298d4b2567
 Mvx2uGen2 Auto adv=false muted=false locked=false Main band=0 Mute 847c686aa34c7ac3
 Mvx2uGen2 Auto adv=false muted=false locked=false Main band=0 MonitorMix 01402b09841fa55a
@@ -180,8 +180,8 @@ Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetName(2) 6
 Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 FactoryReset 42aaa52571774b36
+Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 FactoryReset 4cdb50f6a47d9989
 Mvx2uGen2 Auto adv=false muted=true locked=true Main band=0 Mode 24b6a2197897f7ec
 Mvx2uGen2 Auto adv=false muted=true locked=true Main band=0 Mute e1f29341b37a6e70
 Mvx2uGen2 Auto adv=false muted=true locked=true Main band=0 MonitorMix 1a2ab6abc42fc6b9
@@ -199,8 +199,8 @@ Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(2) 662
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 42aaa52571774b36
+Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 4cdb50f6a47d9989
 Mvx2uGen2 help 06eb660f1091217f
 Mvx2uGen2 never read muted=false 4c87cbaeb5345c1d
 Mvx2uGen2 never read muted=true 32fc4ec699a994fb
@@ -215,10 +215,10 @@ Mvx2uGen2 gain check good f1bc568c4d2d6215
 Mvx2uGen2 gain check at max 9242b67002105871
 Mvx2uGen2 gain check at 0 dB 17ded56d10e49604
 Mvx2uGen2 gain check no signal 7ab2f8c1df916f93
-Mvx2uGen2 preset load changes 223b1b6af3ef36d3
+Mvx2uGen2 preset load changes 5ca685a30b847789
 Mvx2uGen2 preset load matches 1a0b8a294848ffe4
 Mvx2uGen2 firmware update main 9f86eda24b5cece7
-Mvx2uGen2 firmware update info 24887f04a911f90c
+Mvx2uGen2 firmware update info 79ccb4097e3af9a7
 Mvx2uGen2 firmware update notice 53699ead058b0ee2
 Mv6 Manual adv=false muted=false locked=false Main band=0 Gain 12240c7aa8aa74d2
 Mv6 Manual adv=false muted=false locked=false Main band=0 GainLock 8dc72ad468668312
@@ -313,7 +313,7 @@ Mv6 gain check at max 1abe20522cf106c2
 Mv6 gain check at 0 dB c57a3f8e7a17a49d
 Mv6 gain check no signal a2349e2c8fd18ae0
 Mv6 preset load changes 2166663f742a443e
-Mv6 preset load matches 6a18e5db7b84209d
+Mv6 preset load matches e6752cb46d3f6e81
 Mv6 firmware update main ddbb233838ec65a5
 Mv6 firmware update info 0802c1d79c0e7111
 Mv6 firmware update notice 41dbfeeedb800df2
@@ -549,8 +549,8 @@ Mv7 Manual adv=false muted=false locked=false Main band=0 Mute 5c86a2d69e0a0ead
 Mv7 Manual adv=false muted=false locked=false Eq band=0 EqPreset cbde99555ff8957f
 Mv7 Manual adv=false muted=false locked=false Dynamics band=0 Limiter 8c5b1fadb19c0d22
 Mv7 Manual adv=false muted=false locked=false Dynamics band=0 Compressor 0d481642a1ca038c
-Mv7 Manual adv=false muted=false locked=false Led band=0 LedLiveMeter 16a0893bfa9f7240
-Mv7 Manual adv=false muted=false locked=false Led band=0 LedNightMode 621e9b8f76403459
+Mv7 Manual adv=false muted=false locked=false Led band=0 LedLiveMeter a2208fb86f061c2e
+Mv7 Manual adv=false muted=false locked=false Led band=0 LedNightMode bc21c8544679090c
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetName(0) 0fc6ed54f29bc342
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetActions(0) 4312a3c3f0938e25
 Mv7 Manual adv=false muted=false locked=false Presets band=0 PresetName(1) 07e88eb409e1aab4
@@ -569,8 +569,8 @@ Mv7 Manual adv=false muted=true locked=true Main band=0 Mute f6175f344a292000
 Mv7 Manual adv=false muted=true locked=true Eq band=0 EqPreset cbde99555ff8957f
 Mv7 Manual adv=false muted=true locked=true Dynamics band=0 Limiter 8c5b1fadb19c0d22
 Mv7 Manual adv=false muted=true locked=true Dynamics band=0 Compressor 0d481642a1ca038c
-Mv7 Manual adv=false muted=true locked=true Led band=0 LedLiveMeter 16a0893bfa9f7240
-Mv7 Manual adv=false muted=true locked=true Led band=0 LedNightMode 621e9b8f76403459
+Mv7 Manual adv=false muted=true locked=true Led band=0 LedLiveMeter a2208fb86f061c2e
+Mv7 Manual adv=false muted=true locked=true Led band=0 LedNightMode bc21c8544679090c
 Mv7 Manual adv=false muted=true locked=true Presets band=0 PresetName(0) 0fc6ed54f29bc342
 Mv7 Manual adv=false muted=true locked=true Presets band=0 PresetActions(0) 4312a3c3f0938e25
 Mv7 Manual adv=false muted=true locked=true Presets band=0 PresetName(1) 07e88eb409e1aab4
@@ -588,8 +588,8 @@ Mv7 Auto adv=false muted=false locked=false Main band=0 MonitorMix 47a873104ec20
 Mv7 Auto adv=false muted=false locked=false Main band=0 Lock 66b9200d571cf6d4
 Mv7 Auto adv=false muted=false locked=false Eq band=0 Mode aef800c5fc2b7490
 Mv7 Auto adv=false muted=false locked=false Dynamics band=0 Mode 894ab039bdc52c5a
-Mv7 Auto adv=false muted=false locked=false Led band=0 LedLiveMeter c9c7223859e7efbc
-Mv7 Auto adv=false muted=false locked=false Led band=0 LedNightMode cbbfe23216b957d5
+Mv7 Auto adv=false muted=false locked=false Led band=0 LedLiveMeter b1ba28b31de0fa4a
+Mv7 Auto adv=false muted=false locked=false Led band=0 LedNightMode f7e9a69e642ef9a8
 Mv7 Auto adv=false muted=false locked=false Presets band=0 PresetName(0) cf2c2e165cd41bbe
 Mv7 Auto adv=false muted=false locked=false Presets band=0 PresetActions(0) 6fcf6fc415c0cc89
 Mv7 Auto adv=false muted=false locked=false Presets band=0 PresetName(1) d61454461735f660
@@ -607,8 +607,8 @@ Mv7 Auto adv=false muted=true locked=true Main band=0 MonitorMix ae8b847a3bed253
 Mv7 Auto adv=false muted=true locked=true Main band=0 Lock 859050b927615b34
 Mv7 Auto adv=false muted=true locked=true Eq band=0 Mode aef800c5fc2b7490
 Mv7 Auto adv=false muted=true locked=true Dynamics band=0 Mode 894ab039bdc52c5a
-Mv7 Auto adv=false muted=true locked=true Led band=0 LedLiveMeter c9c7223859e7efbc
-Mv7 Auto adv=false muted=true locked=true Led band=0 LedNightMode cbbfe23216b957d5
+Mv7 Auto adv=false muted=true locked=true Led band=0 LedLiveMeter b1ba28b31de0fa4a
+Mv7 Auto adv=false muted=true locked=true Led band=0 LedNightMode f7e9a69e642ef9a8
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetName(0) cf2c2e165cd41bbe
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetActions(0) 6fcf6fc415c0cc89
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetName(1) d61454461735f660
@@ -654,9 +654,9 @@ Mv7Plus Manual adv=false muted=false locked=false Reverb band=0 ReverbOutput 7e8
 Mv7Plus Manual adv=false muted=false locked=false Reverb band=0 ReverbMonitor bbd3321cf16b92b0
 Mv7Plus Manual adv=false muted=false locked=false Reverb band=0 ReverbPreset aec211e37a96f97e
 Mv7Plus Manual adv=false muted=false locked=false Reverb band=0 ReverbIntensity e6d4d652e81ba93b
-Mv7Plus Manual adv=false muted=false locked=false Led band=0 LedBehavior db63c9832d84e078
-Mv7Plus Manual adv=false muted=false locked=false Led band=0 LedBrightness 61e6fafcbde6a2f4
-Mv7Plus Manual adv=false muted=false locked=false Led band=0 LedTheme a7b232ea16d639b5
+Mv7Plus Manual adv=false muted=false locked=false Led band=0 LedBehavior 158427f2d01c911c
+Mv7Plus Manual adv=false muted=false locked=false Led band=0 LedBrightness 7a2b79a3252f3934
+Mv7Plus Manual adv=false muted=false locked=false Led band=0 LedTheme aba1a21d3ed95ef2
 Mv7Plus Manual adv=false muted=false locked=false Presets band=0 PresetName(0) 9418b5172a9cdd01
 Mv7Plus Manual adv=false muted=false locked=false Presets band=0 PresetActions(0) 77a1ee3d53479cd8
 Mv7Plus Manual adv=false muted=false locked=false Presets band=0 PresetName(1) 9cb41e64b77b385b
@@ -667,9 +667,9 @@ Mv7Plus Manual adv=false muted=false locked=false Presets band=0 PresetName(3) a
 Mv7Plus Manual adv=false muted=false locked=false Presets band=0 PresetActions(3) db764db731574322
 Mv7Plus Manual adv=false muted=false locked=false Info band=0 DeviceName a1eb9d56a1d096dd
 Mv7Plus Manual adv=false muted=false locked=false Info band=0 FactoryReset 30e1e4e32ba58aa1
-Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedBehavior 34be8407395cae1f
-Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedBrightness a238b16724e2a27b
-Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedTheme e70341d798e97303
+Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedBehavior 3ba01b3525dc4ee3
+Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedBrightness 2a72aecf8fbc1ebb
+Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedTheme 56322082ba25d1b1
 Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedLiveEdgeR 6ef4744d0c78935f
 Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedLiveEdgeG 99bea6586a8c3864
 Mv7Plus Manual adv=false muted=false locked=false Led led=custom band=0 LedLiveEdgeB 5dfa0c6856ff85c3
@@ -696,9 +696,9 @@ Mv7Plus Manual adv=false muted=true locked=true Reverb band=0 ReverbOutput 7e8e3
 Mv7Plus Manual adv=false muted=true locked=true Reverb band=0 ReverbMonitor bbd3321cf16b92b0
 Mv7Plus Manual adv=false muted=true locked=true Reverb band=0 ReverbPreset aec211e37a96f97e
 Mv7Plus Manual adv=false muted=true locked=true Reverb band=0 ReverbIntensity e6d4d652e81ba93b
-Mv7Plus Manual adv=false muted=true locked=true Led band=0 LedBehavior db63c9832d84e078
-Mv7Plus Manual adv=false muted=true locked=true Led band=0 LedBrightness 61e6fafcbde6a2f4
-Mv7Plus Manual adv=false muted=true locked=true Led band=0 LedTheme a7b232ea16d639b5
+Mv7Plus Manual adv=false muted=true locked=true Led band=0 LedBehavior 158427f2d01c911c
+Mv7Plus Manual adv=false muted=true locked=true Led band=0 LedBrightness 7a2b79a3252f3934
+Mv7Plus Manual adv=false muted=true locked=true Led band=0 LedTheme aba1a21d3ed95ef2
 Mv7Plus Manual adv=false muted=true locked=true Presets band=0 PresetName(0) 9418b5172a9cdd01
 Mv7Plus Manual adv=false muted=true locked=true Presets band=0 PresetActions(0) 77a1ee3d53479cd8
 Mv7Plus Manual adv=false muted=true locked=true Presets band=0 PresetName(1) 9cb41e64b77b385b
@@ -709,9 +709,9 @@ Mv7Plus Manual adv=false muted=true locked=true Presets band=0 PresetName(3) afd
 Mv7Plus Manual adv=false muted=true locked=true Presets band=0 PresetActions(3) db764db731574322
 Mv7Plus Manual adv=false muted=true locked=true Info band=0 DeviceName a1eb9d56a1d096dd
 Mv7Plus Manual adv=false muted=true locked=true Info band=0 FactoryReset 30e1e4e32ba58aa1
-Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedBehavior 34be8407395cae1f
-Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedBrightness a238b16724e2a27b
-Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedTheme e70341d798e97303
+Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedBehavior 3ba01b3525dc4ee3
+Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedBrightness 2a72aecf8fbc1ebb
+Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedTheme 56322082ba25d1b1
 Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedLiveEdgeR 6ef4744d0c78935f
 Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedLiveEdgeG 99bea6586a8c3864
 Mv7Plus Manual adv=false muted=true locked=true Led led=custom band=0 LedLiveEdgeB 5dfa0c6856ff85c3
@@ -736,9 +736,9 @@ Mv7Plus Auto adv=false muted=false locked=false Reverb band=0 ReverbOutput 7e8e3
 Mv7Plus Auto adv=false muted=false locked=false Reverb band=0 ReverbMonitor bbd3321cf16b92b0
 Mv7Plus Auto adv=false muted=false locked=false Reverb band=0 ReverbPreset aec211e37a96f97e
 Mv7Plus Auto adv=false muted=false locked=false Reverb band=0 ReverbIntensity e6d4d652e81ba93b
-Mv7Plus Auto adv=false muted=false locked=false Led band=0 LedBehavior db63c9832d84e078
-Mv7Plus Auto adv=false muted=false locked=false Led band=0 LedBrightness 61e6fafcbde6a2f4
-Mv7Plus Auto adv=false muted=false locked=false Led band=0 LedTheme a7b232ea16d639b5
+Mv7Plus Auto adv=false muted=false locked=false Led band=0 LedBehavior 158427f2d01c911c
+Mv7Plus Auto adv=false muted=false locked=false Led band=0 LedBrightness 7a2b79a3252f3934
+Mv7Plus Auto adv=false muted=false locked=false Led band=0 LedTheme aba1a21d3ed95ef2
 Mv7Plus Auto adv=false muted=false locked=false Presets band=0 PresetName(0) 9418b5172a9cdd01
 Mv7Plus Auto adv=false muted=false locked=false Presets band=0 PresetActions(0) 77a1ee3d53479cd8
 Mv7Plus Auto adv=false muted=false locked=false Presets band=0 PresetName(1) 9cb41e64b77b385b
@@ -749,9 +749,9 @@ Mv7Plus Auto adv=false muted=false locked=false Presets band=0 PresetName(3) afd
 Mv7Plus Auto adv=false muted=false locked=false Presets band=0 PresetActions(3) db764db731574322
 Mv7Plus Auto adv=false muted=false locked=false Info band=0 DeviceName a1eb9d56a1d096dd
 Mv7Plus Auto adv=false muted=false locked=false Info band=0 FactoryReset 30e1e4e32ba58aa1
-Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedBehavior 34be8407395cae1f
-Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedBrightness a238b16724e2a27b
-Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedTheme e70341d798e97303
+Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedBehavior 3ba01b3525dc4ee3
+Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedBrightness 2a72aecf8fbc1ebb
+Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedTheme 56322082ba25d1b1
 Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedLiveEdgeR 6ef4744d0c78935f
 Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedLiveEdgeG 99bea6586a8c3864
 Mv7Plus Auto adv=false muted=false locked=false Led led=custom band=0 LedLiveEdgeB 5dfa0c6856ff85c3
@@ -776,9 +776,9 @@ Mv7Plus Auto adv=false muted=true locked=true Reverb band=0 ReverbOutput 7e8e31b
 Mv7Plus Auto adv=false muted=true locked=true Reverb band=0 ReverbMonitor bbd3321cf16b92b0
 Mv7Plus Auto adv=false muted=true locked=true Reverb band=0 ReverbPreset aec211e37a96f97e
 Mv7Plus Auto adv=false muted=true locked=true Reverb band=0 ReverbIntensity e6d4d652e81ba93b
-Mv7Plus Auto adv=false muted=true locked=true Led band=0 LedBehavior db63c9832d84e078
-Mv7Plus Auto adv=false muted=true locked=true Led band=0 LedBrightness 61e6fafcbde6a2f4
-Mv7Plus Auto adv=false muted=true locked=true Led band=0 LedTheme a7b232ea16d639b5
+Mv7Plus Auto adv=false muted=true locked=true Led band=0 LedBehavior 158427f2d01c911c
+Mv7Plus Auto adv=false muted=true locked=true Led band=0 LedBrightness 7a2b79a3252f3934
+Mv7Plus Auto adv=false muted=true locked=true Led band=0 LedTheme aba1a21d3ed95ef2
 Mv7Plus Auto adv=false muted=true locked=true Presets band=0 PresetName(0) 9418b5172a9cdd01
 Mv7Plus Auto adv=false muted=true locked=true Presets band=0 PresetActions(0) 77a1ee3d53479cd8
 Mv7Plus Auto adv=false muted=true locked=true Presets band=0 PresetName(1) 9cb41e64b77b385b
@@ -789,9 +789,9 @@ Mv7Plus Auto adv=false muted=true locked=true Presets band=0 PresetName(3) afdf3
 Mv7Plus Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) db764db731574322
 Mv7Plus Auto adv=false muted=true locked=true Info band=0 DeviceName a1eb9d56a1d096dd
 Mv7Plus Auto adv=false muted=true locked=true Info band=0 FactoryReset 30e1e4e32ba58aa1
-Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedBehavior 34be8407395cae1f
-Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedBrightness a238b16724e2a27b
-Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedTheme e70341d798e97303
+Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedBehavior 3ba01b3525dc4ee3
+Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedBrightness 2a72aecf8fbc1ebb
+Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedTheme 56322082ba25d1b1
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveEdgeR 6ef4744d0c78935f
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveEdgeG 99bea6586a8c3864
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveEdgeB 5dfa0c6856ff85c3
@@ -816,7 +816,7 @@ Mv7Plus gain check at max c267f0b48f4523cc
 Mv7Plus gain check at 0 dB 31832dbac4d7f6ed
 Mv7Plus gain check no signal 8888a7bb0cfbe264
 Mv7Plus preset load changes d827bb9758ab8802
-Mv7Plus preset load matches a472c857293f4658
+Mv7Plus preset load matches 612ea130172e07e4
 Mv7Plus firmware update main 3775d108ade57e50
 Mv7Plus firmware update info c86db98ed785e33b
 Mv7Plus firmware update notice c6bfe0c4da30e8db

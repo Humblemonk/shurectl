@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use crate::app::App;
 use crate::device::ShureDevice;
 use crate::fake_hid::{FakeDevice, LiveField, Packet, PacketKind, hex};
+use crate::meter::dbfs_to_x10;
 use crate::mouse::HitMap;
 use crate::protocol::{DeviceModel, DeviceState, InputMode, parse_firmware};
 use crate::{LoopState, load_initial_state, presets, step, ui};
@@ -403,7 +404,7 @@ impl Harness {
                     .as_f64()
                     .ok_or_else(|| anyhow!("\"meter\" takes dBFS"))?;
                 if let Ok(mut window) = self.app.peak_window.lock() {
-                    window.push(self.now, (dbfs * 10.0).round() as i32);
+                    window.push(self.now, dbfs_to_x10(dbfs));
                 }
                 self.draw()
             }
@@ -418,6 +419,7 @@ impl Harness {
                     }
                     _ => bail!("\"latest_firmware\" takes a version such as \"1.3.0\", or null"),
                 };
+                self.app.settle_firmware();
                 self.draw()
             }
             other => bail!("unknown line \"{other}\""),
@@ -1344,6 +1346,31 @@ mod tests {
     }
 
     #[test]
+    fn meter_input_clamps_to_the_meters_range() {
+        let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
+        let replies = run(
+            &mut harness,
+            &[
+                r#"{"meter": -100}"#,
+                r#"{"expect": {"screen_contains": ["-60.0 dBFS", "pk -60.0"]}}"#,
+                r#"{"tick": 3500}"#,
+                r#"{"meter": -1e20}"#,
+                r#"{"expect": {"screen_contains": ["-60.0 dBFS", "pk -60.0"]}}"#,
+                r#"{"tick": 3500}"#,
+                r#"{"meter": 50}"#,
+                r#"{"expect": {"screen_contains": ["+20.0 dBFS", "pk +20.0"]}}"#,
+                r#"{"tick": 3500}"#,
+                r#"{"key": "g"}"#,
+                r#"{"tick": 600}"#,
+                r#"{"meter": 1e20}"#,
+                r#"{"tick": 9400}"#,
+                r#"{"expect": {"screen_contains": ["Clipping at   +20.0 dBFS", "Try Gain      0 dB"]}}"#,
+            ],
+        );
+        assert_ok(&replies);
+    }
+
+    #[test]
     fn unknown_lines_and_keys_are_errors() {
         let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
         for line in [
@@ -1353,6 +1380,42 @@ mod tests {
             r#"{"expect": {"tabb": "Main"}}"#,
         ] {
             assert_eq!(harness.handle_line(line, 1)["ok"], false, "{line}");
+        }
+    }
+
+    #[test]
+    fn clearing_latest_firmware_settles_notice_and_focus() {
+        for model in [DeviceModel::Mvx2uGen2, DeviceModel::Mv6] {
+            for clear in [
+                r#"{"latest_firmware": null}"#,
+                r#"{"latest_firmware": "1.2.0"}"#,
+            ] {
+                let mut harness = Harness::new(model, true).expect("harness");
+                let replies = run(
+                    &mut harness,
+                    &[
+                        r#"{"device": {"firmware": "1.2.0.6"}}"#,
+                        r#"{"key": "r"}"#,
+                        r#"{"latest_firmware": "1.3.0"}"#,
+                        r#"{"click_on": "Info"}"#,
+                        r#"{"click_on": "Firmware     :"}"#,
+                        r#"{"key": "Enter"}"#,
+                        r#"{"expect": {"focus": "Firmware", "firmware_notice": true}}"#,
+                        clear,
+                        r#"{"expect": {"focus": "DeviceName", "firmware_notice": false}}"#,
+                    ],
+                );
+                assert_ok(&replies);
+                assert!(!harness.app.firmware_notice_visible);
+                let reopened = run(
+                    &mut harness,
+                    &[
+                        r#"{"latest_firmware": "1.3.0"}"#,
+                        r#"{"expect": {"focus": "DeviceName", "firmware_notice": false}}"#,
+                    ],
+                );
+                assert_ok(&reopened);
+            }
         }
     }
 }

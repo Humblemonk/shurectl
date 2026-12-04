@@ -20,6 +20,18 @@
 {"tick": 2000}
 {"tick": 2000}
 {"expect": {"connected": true, "status": "Reconnected to"}}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "screen_contains": "[ Load ]", "no_packets": true}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false, "confirming_preset_load": null, "screen_not_contains": "[ Load ]"}}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "confirming_preset_load": null, "status": "Reconnected to"}}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "no_packets": true}}
+{"key": "Esc"}
 {"click_on": "Main"}
 {"expect": {"focus": "Gain"}}
 {"key": "Right"}
