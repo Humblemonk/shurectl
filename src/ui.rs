@@ -1005,7 +1005,7 @@ fn option_strip(
 }
 
 /// Renders the manual Gain gauge, shared by every model. The locked styling
-/// follows `App::gain_locked()`, the same check that makes adjust_focused() ignore ←/→.
+/// follows `App::gain_locked()`, the same check that makes adjust_focused() refuse ←/→.
 fn draw_gain_gauge(f: &mut UiFrame, app: &App, area: Rect) {
     f.control(area, Focus::Gain);
     let gain_focused = app.focus == Focus::Gain;
