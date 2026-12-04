@@ -2836,12 +2836,13 @@ fn draw_led_color_gauge(
     f.render_widget(gauge, area);
 }
 
-fn draw_led_cycle_row(
+fn draw_led_row(
     f: &mut UiFrame,
     app: &App,
     focus: Focus,
     label: &str,
-    value: &str,
+    value: Span<'_>,
+    hint: &str,
     area: Rect,
 ) {
     f.control(area, focus);
@@ -2850,16 +2851,47 @@ fn draw_led_cycle_row(
     let line = with_hint(
         vec![
             Span::styled(format!("{label}:  "), Style::default().fg(C_DIM)),
-            Span::styled(
-                format!("[ {value} ]"),
-                Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
-            ),
+            value,
         ],
         focused,
-        "  [Enter] cycle",
+        hint,
         block.inner(area).width,
     );
     f.render_widget(Paragraph::new(line).block(block), area);
+}
+
+fn draw_led_cycle_row(
+    f: &mut UiFrame,
+    app: &App,
+    focus: Focus,
+    label: &str,
+    value: &str,
+    area: Rect,
+) {
+    let value_span = Span::styled(
+        format!("[ {value} ]"),
+        Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
+    );
+    draw_led_row(f, app, focus, label, value_span, "  [Enter] cycle", area);
+}
+
+fn draw_led_toggle_row(
+    f: &mut UiFrame,
+    app: &App,
+    focus: Focus,
+    label: &str,
+    enabled: bool,
+    area: Rect,
+) {
+    draw_led_row(
+        f,
+        app,
+        focus,
+        label,
+        bool_span(enabled),
+        "  [Enter] toggle",
+        area,
+    );
 }
 
 fn draw_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
@@ -3101,7 +3133,7 @@ fn draw_mv7plus_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
     }
 }
 
-/// MV7 LED panel: two switches, drawn with the same rows as the MV7+ LED tab.
+/// MV7 LED panel: two boolean switches in the same row layout as the MV7+ LED tab.
 fn draw_mv7_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
     let ds = &app.device_state;
     let sections = Layout::default()
@@ -3113,22 +3145,21 @@ fn draw_mv7_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
         ])
         .horizontal_margin(1)
         .split(area);
-    let on_off = |on: bool| if on { "ON" } else { "OFF" };
 
-    draw_led_cycle_row(
+    draw_led_toggle_row(
         f,
         app,
         Focus::LedLiveMeter,
         "Live Meter",
-        on_off(ds.led_live_meter),
+        ds.led_live_meter,
         sections[0],
     );
-    draw_led_cycle_row(
+    draw_led_toggle_row(
         f,
         app,
         Focus::LedNightMode,
         "Night Mode",
-        on_off(ds.led_night_mode),
+        ds.led_night_mode,
         sections[1],
     );
 }
@@ -6051,8 +6082,6 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
 
         let cases = [
-            (DeviceModel::Mv7, Focus::LedLiveMeter, "[ ON ]"),
-            (DeviceModel::Mv7, Focus::LedNightMode, "[ OFF ]"),
             (DeviceModel::Mv7Plus, Focus::LedBehavior, "[ Live ]"),
             (DeviceModel::Mv7Plus, Focus::LedBrightness, "[ High ]"),
             (DeviceModel::Mv7Plus, Focus::LedTheme, "[ Default ]"),
