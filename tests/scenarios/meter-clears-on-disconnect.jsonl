@@ -1,0 +1,15 @@
+{"scenario": "meter-clears-on-disconnect", "models": "all", "modes": ["fake"]}
+{"meter": -8.0}
+{"expect": {"screen_contains": ["-8.0 dBFS", "pk -8.0"]}}
+{"device": "unplug"}
+{"key": "Down", "repeat": 2}
+{"key": "Right"}
+{"expect": {"connected": false, "screen_contains": "---", "screen_not_contains": ["-8.0 dBFS", "pk -8.0"]}}
+{"device": "replug"}
+{"key": "r"}
+{"expect": {"connected": true, "screen_contains": "---", "screen_not_contains": ["-8.0 dBFS", "pk -8.0"]}}
+{"meter": -12.0}
+{"expect": {"screen_contains": ["-12.0 dBFS", "pk -12.0"]}}
+{"device": "unplug"}
+{"tick": 1000}
+{"expect": {"connected": false, "screen_contains": "---", "screen_not_contains": ["-12.0 dBFS", "pk -12.0"]}}

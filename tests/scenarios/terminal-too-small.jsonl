@@ -17,6 +17,7 @@
 {"expect": {"editing": true}}
 {"resize": [60, 20]}
 {"key": "q"}
+{"key": "q", "mods": "ctrl"}
 {"click": [10, 3]}
 {"expect": {"editing": true, "quit": false}}
 {"resize": [80, 24]}

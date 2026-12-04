@@ -1,0 +1,19 @@
+{"scenario": "editing-name-unread-hint-says-esc", "models": ["mvx2u", "mvx2u-gen2", "mv6", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"key": "Enter"}
+{"expect": {"editing": true}}
+{"device": {"mode": "Auto", "refused_get": "HPF"}}
+{"tick": 1000}
+{"expect": {"editing": true, "status_is_error": true, "status": "(changed on the device)", "state": {"mode": "Auto"}}}
+{"expect": {"status": "press Esc, then r to retry"}}
+{"device": {"muted": true}}
+{"tick": 1000}
+{"expect": {"editing": true, "status_is_error": true, "status": "Mute → ON (changed on the device). Settings not read yet — press Esc, then r to retry.", "state": {"muted": true}}}
+{"key": "r"}
+{"expect": {"editing": true, "no_packets": true, "status_is_error": true}}
+{"key": "Esc"}
+{"expect": {"editing": false}}
+{"device": {"refused_get": null}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false, "state": {"mode": "Auto", "muted": true}}}

@@ -8,5 +8,15 @@
 {"key": "Enter"}
 {"expect": {"focus": "GainLock", "set": {"feature": "GAIN_LOCK", "value": true}, "state": {"mv6_gain_locked": true}, "status": "Gain locked.", "screen_contains": "LOCKED", "style": {"text": "LOCKED", "fg": "C_WARN"}}}
 {"key": "Up"}
+{"key": "Up"}
+{"key": "Enter"}
+{"expect": {"focus": "Mute", "set": {"feature": "MUTE", "value": true}, "status": "Mute → ON", "status_is_error": false}}
+{"key": "Down"}
 {"key": "Right"}
-{"expect": {"no_packets": true, "state": {"gain_tenths": 250}}}
+{"expect": {"focus": "Gain", "no_packets": true, "state": {"gain_tenths": 250}, "status": "Gain is locked — turn Gain Lock off first.", "status_is_error": true}}
+{"key": "Up"}
+{"key": "Enter"}
+{"expect": {"focus": "Mute", "set": {"feature": "MUTE", "value": false}, "status": "Mute → OFF", "status_is_error": false}}
+{"key": "Down"}
+{"key": "Left"}
+{"expect": {"focus": "Gain", "no_packets": true, "state": {"gain_tenths": 250}, "status": "Gain is locked — turn Gain Lock off first.", "status_is_error": true}}

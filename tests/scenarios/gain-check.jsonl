@@ -2,12 +2,14 @@
 {"expect": {"focus": "Mode", "screen_contains": "Summary"}}
 {"key": "g"}
 {"expect": {"screen_contains": ["Gain check", "Speak normally", "Time left     10 s", "Aiming for    -12.0 dBFS", "[Esc] cancel"], "screen_not_contains": "Summary", "no_packets": true}}
-{"tick": 600}
+{"tick": 400}
+{"meter": 0.0}
+{"tick": 200}
 {"meter": -18}
 {"tick": 400}
 {"expect": {"screen_contains": ["Time left     9 s", "Loudest yet   -18.0 dBFS"]}}
 {"tick": 9000}
-{"expect": {"screen_contains": ["Loudest peak  -18.0 dBFS", "Try Gain      30 dB", "Now           24 dB", "[g] check again  [Esc] close"], "state": {"gain_tenths": 240}}}
+{"expect": {"screen_contains": ["Loudest peak  -18.0 dBFS", "Try Gain      30 dB", "Now           24 dB", "[g] check again  [Esc] close"], "screen_not_contains": "Clipping", "state": {"gain_tenths": 240}}}
 {"device": {"gain_tenths": 300}}
 {"tick": 1000}
 {"expect": {"screen_contains": ["Try Gain      30 dB", "Now           30 dB", "Set. Check again to confirm."]}}

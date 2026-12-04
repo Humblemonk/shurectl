@@ -110,16 +110,52 @@ fn alert_block(title: &str, focused: bool, alert: Option<Color>) -> Block<'stati
     }
 }
 
+/// Append `span` to `spans` only when it fits within `width` cells.
+fn push_if_fits<'a>(spans: &mut Vec<Span<'a>>, span: Span<'a>, width: u16) {
+    let used: usize = spans.iter().map(Span::width).sum();
+    if used + span.width() <= usize::from(width) {
+        spans.push(span);
+    }
+}
+
 /// `spans`, then the focused control's key `hint` while `focused`, as long as
 /// the line still fits `width`. A hint that doesn't fit is left out rather than
 /// cut mid-word; the status bar and help list the same keys.
-fn with_hint<'a>(mut spans: Vec<Span<'a>>, focused: bool, hint: &'a str, width: u16) -> Line<'a> {
-    let hint = Span::styled(hint, Style::default().fg(C_DIM));
-    let used: usize = spans.iter().map(Span::width).sum();
-    if focused && used + hint.width() <= usize::from(width) {
-        spans.push(hint);
+fn with_hint<'a>(spans: Vec<Span<'a>>, focused: bool, hint: &'a str, width: u16) -> Line<'a> {
+    with_colored_hint(spans, focused, hint, C_DIM, width)
+}
+
+fn with_colored_hint<'a>(
+    mut spans: Vec<Span<'a>>,
+    show: bool,
+    hint: &'a str,
+    color: Color,
+    width: u16,
+) -> Line<'a> {
+    if show {
+        push_if_fits(
+            &mut spans,
+            Span::styled(hint, Style::default().fg(color)),
+            width,
+        );
     }
     Line::from(spans)
+}
+
+/// `spans`, then the name-editing hint while `editing` or `[Enter] rename`
+/// while `can_rename`, left out whole when the line wouldn't fit `width`.
+fn with_name_hint<'a>(
+    spans: Vec<Span<'a>>,
+    editing: bool,
+    can_rename: bool,
+    width: u16,
+) -> Line<'a> {
+    let (hint, color) = if editing {
+        ("  [Enter] save  [Esc/click outside] cancel", C_ACCENT)
+    } else {
+        ("  [Enter] rename", C_DIM)
+    };
+    with_colored_hint(spans, editing || can_rename, hint, color, width)
 }
 
 /// A slider: its label, the value in bold accent and the adjust hint (while
@@ -979,7 +1015,7 @@ fn option_strip(
 }
 
 /// Renders the manual Gain gauge, shared by every model. The locked styling
-/// follows `App::gain_locked()`, the same check that makes adjust_focused() ignore ←/→.
+/// follows `App::gain_locked()`, the same check that makes adjust_focused() refuse ←/→.
 fn draw_gain_gauge(f: &mut UiFrame, app: &App, area: Rect) {
     f.control(area, Focus::Gain);
     let gain_focused = app.focus == Focus::Gain;
@@ -1394,6 +1430,7 @@ fn summary_rows(model: DeviceModel) -> &'static [SummaryRow] {
             R::GainLock,
             R::Phantom,
             R::Tone,
+            R::Eq,
             R::Limiter,
             R::Compressor,
             R::Denoiser,
@@ -1562,11 +1599,18 @@ fn summary_value(ds: &DeviceState, model: DeviceModel, row: SummaryRow) -> Optio
         },
         SummaryRow::Eq => match model {
             DeviceModel::Mv7 => text(ds.eq_preset.to_string()),
-            DeviceModel::Mvx2u
-            | DeviceModel::Mvx2uGen2
-            | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7Plus => {
+            // The Gen 2's 5-band EQ has no master bypass, and applies in Manual
+            // mode only (Auto mode has the Tone slider instead).
+            DeviceModel::Mvx2uGen2 if !manual => return None,
+            DeviceModel::Mvx2uGen2 => text(
+                if ds.eq_bands.iter().all(|band| band.gain_db == 0) {
+                    "Flat"
+                } else {
+                    "Custom"
+                }
+                .to_string(),
+            ),
+            DeviceModel::Mvx2u | DeviceModel::Mv6 | DeviceModel::Mv6Gen2 | DeviceModel::Mv7Plus => {
                 if ds.eq_enabled {
                     Span::styled("Enabled", Style::default().fg(C_SUCCESS))
                 } else {
@@ -1644,7 +1688,7 @@ fn draw_gain_check_card(f: &mut UiFrame, app: &App, check: &GainCheck, area: Rec
     let dim = Style::default().fg(C_DIM);
     let value = Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD);
     let dbfs = |x10: Option<i32>| match x10 {
-        Some(x10) => format!("{:.1} dBFS", f64::from(x10) / 10.0),
+        Some(x10) => format!("{} dBFS", format_dbfs(x10)),
         None => "---".to_string(),
     };
     let row = |label: &'static str, text: String, style: Style| {
@@ -1756,6 +1800,18 @@ const RULER_MARKS: &[(i32, &str)] = &[
     (0, "0"),
 ];
 
+/// Format a dBFS reading (in tenths of a dB) for the Level meter and Gain
+/// check: negative below full scale (`-12.5`), unsigned at full scale (`0.0`),
+/// and signed above full scale (`+1.5` on a float stream).
+fn format_dbfs(x10: i32) -> String {
+    let db = f64::from(x10) / 10.0;
+    if x10 > 0 {
+        format!("+{db:.1}")
+    } else {
+        format!("{db:.1}")
+    }
+}
+
 /// Return the colour for a dBFS reading using standard metering zones:
 /// green < -12, amber -12 to -3, red ≥ -3.
 fn meter_color(dbfs: f32) -> Color {
@@ -1858,7 +1914,7 @@ fn draw_meter(f: &mut UiFrame, app: &App, area: Rect) {
         let short_db = short_raw as f32 / 10.0;
         let floor = METER_FLOOR_DB;
         (
-            format!("{short_db:+.1} dBFS"),
+            format!("{} dBFS", format_dbfs(short_raw)),
             meter_color(short_db),
             ((short_db - floor) / (0.0 - floor)).clamp(0.0, 1.0) as f64,
         )
@@ -1899,7 +1955,7 @@ fn draw_meter(f: &mut UiFrame, app: &App, area: Rect) {
         ("  ---   ".to_string(), C_DIM)
     } else {
         let long_db = long_raw as f32 / 10.0;
-        (format!("{long_db:+.1}"), meter_color(long_db))
+        (format_dbfs(long_raw), meter_color(long_db))
     };
     let readout = Paragraph::new(Line::from(vec![
         Span::styled("pk ", Style::default().fg(C_DIM)),
@@ -2654,13 +2710,21 @@ fn draw_gen1_eq_tab(f: &mut UiFrame, app: &App, area: Rect) {
     let eq_en_focused = app.focus == Focus::EqEnable;
     let band_sel_focused = app.focus == Focus::EqBandSelect;
     let mut spans = vec![
-        Span::styled("EQ:  ", Style::default().fg(C_DIM)),
+        Span::styled(
+            "EQ:  ",
+            Style::default().fg(if eq_en_focused { C_FOCUS } else { C_DIM }),
+        ),
         bool_span(app.device_state.eq_enabled),
         Span::styled("   ", Style::default()),
     ];
     spans.extend(selected_band_spans(app, band_sel_focused));
-    let header =
-        Paragraph::new(Line::from(spans)).block(focus_border(eq_en_focused || band_sel_focused));
+    let header = Paragraph::new(with_hint(
+        spans,
+        eq_en_focused,
+        "  [Enter] toggle",
+        header_inner.width,
+    ))
+    .block(focus_border(eq_en_focused || band_sel_focused));
     f.render_widget(header, chunks[0]);
 
     // ── Band columns ──────────────────────────────────────────────────────────
@@ -2782,12 +2846,13 @@ fn draw_led_color_gauge(
     f.render_widget(gauge, area);
 }
 
-fn draw_led_cycle_row(
+fn draw_led_row(
     f: &mut UiFrame,
     app: &App,
     focus: Focus,
     label: &str,
-    value: &str,
+    value: Span<'_>,
+    hint: &str,
     area: Rect,
 ) {
     f.control(area, focus);
@@ -2796,18 +2861,47 @@ fn draw_led_cycle_row(
     let line = with_hint(
         vec![
             Span::styled(format!("{label}:  "), Style::default().fg(C_DIM)),
-            Span::styled(
-                format!("[ {value} ]"),
-                Style::default()
-                    .fg(if focused { C_FOCUS } else { C_TEXT })
-                    .add_modifier(Modifier::BOLD),
-            ),
+            value,
         ],
         focused,
-        "  [Enter] cycle",
+        hint,
         block.inner(area).width,
     );
     f.render_widget(Paragraph::new(line).block(block), area);
+}
+
+fn draw_led_cycle_row(
+    f: &mut UiFrame,
+    app: &App,
+    focus: Focus,
+    label: &str,
+    value: &str,
+    area: Rect,
+) {
+    let value_span = Span::styled(
+        format!("[ {value} ]"),
+        Style::default().fg(C_TEXT).add_modifier(Modifier::BOLD),
+    );
+    draw_led_row(f, app, focus, label, value_span, "  [Enter] cycle", area);
+}
+
+fn draw_led_toggle_row(
+    f: &mut UiFrame,
+    app: &App,
+    focus: Focus,
+    label: &str,
+    enabled: bool,
+    area: Rect,
+) {
+    draw_led_row(
+        f,
+        app,
+        focus,
+        label,
+        bool_span(enabled),
+        "  [Enter] toggle",
+        area,
+    );
 }
 
 fn draw_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
@@ -3049,7 +3143,7 @@ fn draw_mv7plus_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
     }
 }
 
-/// MV7 LED panel: two switches, drawn with the same rows as the MV7+ LED tab.
+/// MV7 LED panel: two boolean switches in the same row layout as the MV7+ LED tab.
 fn draw_mv7_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
     let ds = &app.device_state;
     let sections = Layout::default()
@@ -3061,22 +3155,21 @@ fn draw_mv7_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
         ])
         .horizontal_margin(1)
         .split(area);
-    let on_off = |on: bool| if on { "ON" } else { "OFF" };
 
-    draw_led_cycle_row(
+    draw_led_toggle_row(
         f,
         app,
         Focus::LedLiveMeter,
         "Live Meter",
-        on_off(ds.led_live_meter),
+        ds.led_live_meter,
         sections[0],
     );
-    draw_led_cycle_row(
+    draw_led_toggle_row(
         f,
         app,
         Focus::LedNightMode,
         "Night Mode",
-        on_off(ds.led_night_mode),
+        ds.led_night_mode,
         sections[1],
     );
 }
@@ -3127,12 +3220,6 @@ fn draw_dynamics_tab(f: &mut UiFrame, app: &App, area: Rect) {
 // MV7 EQ Tab — one four-way preset (High Pass and Presence Boost switches)
 // ─────────────────────────────────────────────────────────────────────────────
 fn draw_mv7_eq_tab(f: &mut UiFrame, app: &App, area: Rect) {
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints(vec![Constraint::Ratio(1, 3); 3])
-        .horizontal_margin(1)
-        .split(area);
-
     let options = enum_options(
         &[
             EqPreset::Flat,
@@ -3142,8 +3229,14 @@ fn draw_mv7_eq_tab(f: &mut UiFrame, app: &App, area: Rect) {
         ],
         app.device_state.eq_preset,
     );
-    f.control(cols[0], Focus::EqPreset);
-    draw_enum_card(f, app, Focus::EqPreset, "EQ", &options, cols[0]);
+    // "▶ High Pass + Presence Boost" (28 cells) plus the card's border and
+    // horizontal padding (4 cells) needs 32 cells; keep a third of the width
+    // when the terminal is wide enough, like the Dynamics cards.
+    let [card, _] = Layout::horizontal([Constraint::Min(34), Constraint::Ratio(2, 3)])
+        .horizontal_margin(1)
+        .areas(area);
+    f.control(card, Focus::EqPreset);
+    draw_enum_card(f, app, Focus::EqPreset, "EQ", &options, card);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3217,17 +3310,6 @@ fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
         }
     };
 
-    let hint = if editing {
-        Span::styled(
-            "  [Enter] save  [Esc/click outside] cancel",
-            Style::default().fg(C_ACCENT),
-        )
-    } else if focused && app.presets[index].is_some() {
-        Span::styled("  [Enter] rename", Style::default().fg(C_DIM))
-    } else {
-        Span::raw("")
-    };
-
     let summary_line = match &app.presets[index] {
         Some(slot) if !editing => Line::from(Span::styled(
             slot.summary(app.device_model),
@@ -3243,37 +3325,39 @@ fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
         _ => Line::from(""),
     };
 
+    let border = Block::default()
+        .title(Span::styled(
+            format!("  Preset {}  ", index + 1),
+            title_style,
+        ))
+        .borders(Borders::TOP | Borders::LEFT | Borders::RIGHT)
+        .border_type(if focused || editing {
+            BorderType::Thick
+        } else {
+            BorderType::Rounded
+        })
+        .border_style(Style::default().fg(border_color))
+        .padding(Padding::horizontal(1));
+
     let content = vec![
-        Line::from(vec![
-            Span::styled(
+        with_name_hint(
+            vec![Span::styled(
                 format!("  {name_text}"),
                 if editing {
                     Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(C_TEXT)
                 },
-            ),
-            hint,
-        ]),
+            )],
+            editing,
+            focused && app.presets[index].is_some(),
+            border.inner(area).width,
+        ),
         summary_line,
     ];
 
     let block = Paragraph::new(content)
-        .block(
-            Block::default()
-                .title(Span::styled(
-                    format!("  Preset {}  ", index + 1),
-                    title_style,
-                ))
-                .borders(Borders::TOP | Borders::LEFT | Borders::RIGHT)
-                .border_type(if focused || editing {
-                    BorderType::Thick
-                } else {
-                    BorderType::Rounded
-                })
-                .border_style(Style::default().fg(border_color))
-                .padding(Padding::horizontal(1)),
-        )
+        .block(border)
         .style(Style::default().bg(C_BG));
     f.render_widget(block, area);
 }
@@ -3432,21 +3516,15 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
         } else {
             (ds.device_name.clone(), focused_style(focused))
         };
-        let hint = if editing {
-            Span::styled(
-                "  [Enter] save  [Esc/click outside] cancel",
-                Style::default().fg(C_ACCENT),
-            )
-        } else if focused {
-            Span::styled("  [Enter] rename", Style::default().fg(C_DIM))
-        } else {
-            Span::raw("")
-        };
-        lines.push(Line::from(vec![
-            Span::styled("  Device Name  : ", Style::default().fg(C_DIM)),
-            Span::styled(name, name_style),
-            hint,
-        ]));
+        lines.push(with_name_hint(
+            vec![
+                Span::styled("  Device Name  : ", Style::default().fg(C_DIM)),
+                Span::styled(name, name_style),
+            ],
+            editing,
+            focused,
+            border.inner(area).width,
+        ));
     } else if ds.device_name != "Unknown" {
         lines.push(Line::from(vec![
             Span::styled("  Device Name  : ", Style::default().fg(C_DIM)),
@@ -3469,6 +3547,7 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
                 Focus::Firmware,
             );
         }
+        let inner_width = border.inner(area).width;
         let mut row = vec![
             Span::styled("  Firmware     : ", Style::default().fg(C_DIM)),
             Span::styled(&*ds.firmware_version, focused_style(focused)),
@@ -3487,23 +3566,22 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
             }
             // Focused, the hint takes the room of "in the MOTIV mobile app",
             // which the notice it opens says, so it shows at 80 columns: focus
-            // mustn't rely on the lime value alone.
-            Some(FirmwareStatus::UpdateAvailable(newest)) => row.push(Span::styled(
-                if focused {
-                    format!("  Update {newest} available")
-                } else {
-                    format!("  Update {newest} available in the MOTIV mobile app")
-                },
-                Style::default().fg(C_WARN),
-            )),
+            // mustn't rely on the lime value alone. Unfocused, that suffix is
+            // also left out whole when long versions would clip it.
+            Some(FirmwareStatus::UpdateAvailable(newest)) => {
+                let warn = Style::default().fg(C_WARN);
+                row.push(Span::styled(format!("  Update {newest} available"), warn));
+                if !focused {
+                    push_if_fits(
+                        &mut row,
+                        Span::styled(" in the MOTIV mobile app", warn),
+                        inner_width,
+                    );
+                }
+            }
             None => {}
         }
-        lines.push(with_hint(
-            row,
-            focused,
-            "  [Enter] details",
-            border.inner(area).width,
-        ));
+        lines.push(with_hint(row, focused, "  [Enter] details", inner_width));
     }
 
     lines.push(Line::from(vec![
@@ -3597,15 +3675,21 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
         ],
         DeviceModel::Mvx2uGen2 => &[
             ("  Phantom Pwr  : ", "48V"),
-            ("  EQ           : ", "5 bands, −8 to +6 dB in 0.5 dB steps"),
+            (
+                "  EQ           : ",
+                "5 bands, −8 to +6 dB in 0.5 dB steps (Manual mode)",
+            ),
             ("  HPF          : ", "Off / 75 Hz / 150 Hz"),
-            ("  Compressor   : ", "Off / Light / Medium / Heavy"),
-            ("  Limiter      : ", "On / Off"),
+            (
+                "  Compressor   : ",
+                "Off / Light / Medium / Heavy (Manual mode)",
+            ),
+            ("  Limiter      : ", "On / Off (Manual mode)"),
             ("  Denoiser     : ", "On / Off"),
             ("  Popper Stop. : ", "On / Off"),
             (
                 "  Tone         : ",
-                "Dark (−100%) → Natural → Bright (+100%)",
+                "Dark (−100%) → Natural → Bright (+100%) (Auto mode)",
             ),
             ("  Gain Lock    : ", "On / Off (Manual mode)"),
             ("  Monitor Mix  : ", "Mic Level, Playback Level 0–100%"),
@@ -3878,8 +3962,9 @@ fn help_row(key: &str, description: &'static str) -> Line<'static> {
     ])
 }
 
-/// `firmware_key` adds the `u` row, where `u` can open the firmware notice.
-fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, area: Rect) {
+/// The help overlay's lines for `model`; `firmware_key` adds the `u` row,
+/// where `u` can open the firmware notice.
+fn help_lines(model: DeviceModel, firmware_key: bool) -> Vec<Line<'static>> {
     let heading = |text| {
         Line::from(Span::styled(
             text,
@@ -3929,12 +4014,22 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, ar
             Style::default().fg(C_DIM),
         )),
     ]);
+    lines
+}
 
+/// `firmware_key` adds the `u` row, where `u` can open the firmware notice.
+fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, area: Rect) {
     let title = Span::styled(
         "  Help  ",
         Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
     );
-    draw_popup(f, area, title, "  ? or Esc to close  ", lines);
+    draw_popup(
+        f,
+        area,
+        title,
+        "  ? or Esc to close  ",
+        help_lines(model, firmware_key),
+    );
 }
 
 /// What the header's update badge, `u`, or Enter on the Info tab's Firmware
@@ -3986,17 +4081,27 @@ fn draw_popup(
     close: &'static str,
     lines: Vec<Line<'static>>,
 ) {
-    let popup_width = 58u16.min(area.width.saturating_sub(4));
+    let close = Span::styled(close, Style::default().fg(C_DIM));
+    let content_width = lines
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(2); // mirror the two-space left margin
+    let inner_width = content_width.max(title.width()).max(close.width());
+    let popup_width = u16::try_from(inner_width.saturating_add(2))
+        .unwrap_or(u16::MAX)
+        .min(area.width.saturating_sub(4));
     let popup_height = (lines.len() as u16 + 2).min(area.height.saturating_sub(1));
-    let x = (area.width.saturating_sub(popup_width)) / 2;
-    let y = (area.height.saturating_sub(popup_height)) / 2;
+    let x = area.x + area.width.saturating_sub(popup_width) / 2;
+    let y = area.y + area.height.saturating_sub(popup_height) / 2;
     let popup_area = Rect::new(x, y, popup_width, popup_height);
     f.render_widget(Clear, popup_area);
 
     let popup = Paragraph::new(lines).block(
         Block::default()
             .title(title)
-            .title_bottom(Span::styled(close, Style::default().fg(C_DIM)))
+            .title_bottom(close)
             .borders(Borders::ALL)
             .border_type(BorderType::Double)
             .border_style(Style::default().fg(C_DIM))
@@ -4488,7 +4593,7 @@ pub fn palette_name(color: Color) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     const MODELS: [DeviceModel; 6] = [
         DeviceModel::Mvx2u,
@@ -4599,6 +4704,59 @@ mod tests {
         }
     }
 
+    /// Long 4-part hotfix versions (e.g. 1.10.0.21 → 1.10.0.22) drop the
+    /// unfocused "in the MOTIV mobile app" suffix whole rather than clipping
+    /// mid-word at 80x24, and show it again once the terminal is wide enough.
+    #[test]
+    fn info_tab_drops_firmware_app_suffix_whole_when_versions_are_long() {
+        for model in MODELS
+            .into_iter()
+            .filter(|&m| crate::firmware::is_compared(m))
+        {
+            let mut app = App {
+                device_model: model,
+                active_tab: Tab::Info,
+                focus: Focus::DeviceName,
+                device_state: crate::protocol::DeviceState {
+                    firmware_version: "1.10.0.21".into(),
+                    ..crate::protocol::DeviceState::default()
+                },
+                latest_firmware: Some(crate::firmware::newest_for_every_model("1.10.0.22")),
+                ..App::default()
+            };
+            let firmware_row = |app: &App, width: u16| -> String {
+                let (text, _) = render_text(draw, app, width, MIN_SIZE.1);
+                text.lines()
+                    .find(|line| line.contains("Firmware     :"))
+                    .unwrap_or_default()
+                    .trim_matches(['│', ' '])
+                    .to_string()
+            };
+            // At 80 and 81 columns (76 and 77 inner), the 78-col full row
+            // would clip "app"; it drops the suffix whole instead.
+            for width in [MIN_SIZE.0, MIN_SIZE.0 + 1] {
+                assert_eq!(
+                    firmware_row(&app, width),
+                    "Firmware     : 1.10.0.21  Update 1.10.0.22 available",
+                    "{model:?} unfocused at width {width}"
+                );
+            }
+            // At 82 columns (78 inner), the full suffix fits and shows.
+            assert_eq!(
+                firmware_row(&app, MIN_SIZE.0 + 2),
+                "Firmware     : 1.10.0.21  Update 1.10.0.22 available in the MOTIV mobile app",
+                "{model:?} unfocused at width 82"
+            );
+            // Focused at 80 columns, the hint still fits beside the short suffix.
+            app.focus = Focus::Firmware;
+            assert_eq!(
+                firmware_row(&app, MIN_SIZE.0),
+                "Firmware     : 1.10.0.21  Update 1.10.0.22 available  [Enter] details",
+                "{model:?} focused at width 80"
+            );
+        }
+    }
+
     /// At 80 columns the badge shows whatever the device is called: the S/N
     /// gives way to it whole, then the name is cut. A click on it, not on the
     /// space beside it, is the badge's.
@@ -4631,6 +4789,53 @@ mod tests {
             // Strictly increasing: in the shared order, and no row listed twice.
             let rows = summary_rows(model);
             assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{model:?}");
+        }
+    }
+
+    #[test]
+    fn mvx2u_gen2_summary_shows_eq_in_manual_and_tone_in_auto() {
+        let mut app = App {
+            device_model: DeviceModel::Mvx2uGen2,
+            device_state: crate::protocol::DeviceState {
+                mode: InputMode::Manual,
+                ..crate::protocol::DeviceState::default()
+            },
+            ..App::default()
+        };
+        let (flat, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+        assert!(flat.contains("EQ          : Flat"), "{flat}");
+        assert!(!flat.contains("Tone        :"), "{flat}");
+
+        app.device_state.eq_bands[2].gain_db = -15;
+        let (custom, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+        assert!(custom.contains("EQ          : Custom"), "{custom}");
+        assert!(!custom.contains("Tone        :"), "{custom}");
+
+        app.device_state.mode = InputMode::Auto;
+        let (auto, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+        assert!(auto.contains("Tone        : Natural"), "{auto}");
+        assert!(!auto.contains("EQ          :"), "{auto}");
+    }
+
+    #[test]
+    fn mvx2u_gen2_info_tab_qualifies_mode_restricted_capabilities() {
+        let app = App {
+            device_model: DeviceModel::Mvx2uGen2,
+            active_tab: Tab::Info,
+            ..App::default()
+        };
+        let (text, _) = render_text(draw, &app, 120, 40);
+        for expected in [
+            "EQ           : 5 bands, −8 to +6 dB in 0.5 dB steps (Manual mode)",
+            "Compressor   : Off / Light / Medium / Heavy (Manual mode)",
+            "Limiter      : On / Off (Manual mode)",
+            "Tone         : Dark (−100%) → Natural → Bright (+100%) (Auto mode)",
+            "Gain Lock    : On / Off (Manual mode)",
+        ] {
+            assert!(
+                text.contains(expected),
+                "MVX2U Gen 2 Info tab lacks {expected:?}:\n{text}"
+            );
         }
     }
 
@@ -5089,6 +5294,7 @@ mod tests {
             [
                 "Gain           : 24 dB → 40 dB",
                 "Phantom        : OFF → 48V ON (caution)",
+                "EQ             : Flat → Custom",
                 format!("Mic Level      : {}% → 80%", current.monitor_mix).as_str(),
                 format!("Playback Level : {}% → 20%", current.playback_mix).as_str(),
                 "EQ Band 2      : +0.0 dB → +2.0 dB",
@@ -5339,11 +5545,15 @@ mod tests {
         text
     }
 
-    /// The words and click targets a `width`×`height` render shows, leaving out
-    /// what may be cut short: the status bar (it falls back to a short hint), the
-    /// hints beside the focused control (the status bar and help list those
+    /// The click targets and word counts a `width`×`height` render shows, leaving
+    /// out what may be cut short: the status bar (it falls back to a short hint),
+    /// the hints beside the focused control (the status bar and help list those
     /// keys), and the Info tab's static Capabilities list below its controls.
-    fn visible_content(app: &App, width: u16, height: u16) -> BTreeSet<String> {
+    fn visible_content(
+        app: &App,
+        width: u16,
+        height: u16,
+    ) -> (BTreeSet<String>, BTreeMap<String, usize>) {
         const FOCUS_HINTS: [&str; 9] = [
             "[Enter] cycle",
             "[Enter] toggle",
@@ -5356,7 +5566,7 @@ mod tests {
             "[Enter] details",
         ];
         let (text, hits) = render_text(draw_ui, app, width, height);
-        let mut content: BTreeSet<String> = (0..height.saturating_sub(1))
+        let targets: BTreeSet<String> = (0..height.saturating_sub(1))
             .flat_map(|y| (0..width).map(move |x| (x, y)))
             .filter_map(|(x, y)| hits.target_at(x, y))
             .map(|target| format!("{target:?}"))
@@ -5375,12 +5585,14 @@ mod tests {
             text = text.replace(hint, " ");
         }
         // Borders and bar glyphs separate words but aren't words themselves.
-        content.extend(
-            text.split(|c: char| !(c.is_ascii_alphanumeric() || ".%+-:/[]".contains(c)))
-                .filter(|word| !word.is_empty())
-                .map(str::to_string),
-        );
-        content
+        let mut words: BTreeMap<String, usize> = BTreeMap::new();
+        for word in text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || ".%+-:/[]".contains(c)))
+            .filter(|word| !word.is_empty())
+        {
+            *words.entry(word.to_string()).or_default() += 1;
+        }
+        (targets, words)
     }
 
     /// Every screen shows all of its content at `MIN_SIZE`, and a focused
@@ -5392,14 +5604,20 @@ mod tests {
         for_each_screen(|label, app| {
             let (text, _) = render_text(draw, app, width, height);
             if app.help_visible {
-                // The popup is sized to its rows: its first, last and widest show.
-                for row in [
-                    "Controls",
-                    "Toggle boolean / cycle option",
-                    "Wheel: adjust",
-                    "Esc to close",
-                ] {
-                    assert!(text.contains(row), "{label}: {row:?} missing\n{text}");
+                // The popup is sized to its lines: every non-empty row shows
+                // in full, with its two-space right margin inside the border.
+                let firmware_key = crate::firmware::is_compared(app.device_model) && !app.demo_mode;
+                for line in help_lines(app.device_model, firmware_key) {
+                    let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                    if !row.is_empty() {
+                        assert!(
+                            text.contains(&format!("║{row}  ")),
+                            "{label}: {row:?} clipped or missing\n{text}"
+                        );
+                    }
+                }
+                for chrome in ["  Help  ", "  ? or Esc to close  "] {
+                    assert!(text.contains(chrome), "{label}: {chrome:?} missing\n{text}");
                 }
                 return;
             }
@@ -5425,10 +5643,15 @@ mod tests {
                 }
                 return;
             }
-            let lost: Vec<String> = visible_content(app, 160, 60)
-                .difference(&visible_content(app, width, height))
-                .cloned()
-                .collect();
+            let (wide_targets, wide_words) = visible_content(app, 160, 60);
+            let (narrow_targets, narrow_words) = visible_content(app, width, height);
+            let mut lost: Vec<String> = wide_targets.difference(&narrow_targets).cloned().collect();
+            for (word, wide_count) in &wide_words {
+                let narrow_count = narrow_words.get(word).copied().unwrap_or(0);
+                if narrow_count < *wide_count {
+                    lost.push(format!("{word} ({narrow_count}/{wide_count})"));
+                }
+            }
             assert!(
                 lost.is_empty(),
                 "{label} at {width}x{height} loses {lost:?}"
@@ -5472,6 +5695,199 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// `draw_popup()` widens to its longest line with symmetric two-space
+    /// margins: the MV6 Gen 2's longer Flatten EQ description and long
+    /// firmware versions never clip against the right border.
+    #[test]
+    fn popups_size_to_their_widest_line() {
+        for (model, expected) in [
+            (DeviceModel::Mvx2u, "Flatten 5-band EQ (EQ tab, Manual)"),
+            (DeviceModel::Mvx2uGen2, "Flatten 5-band EQ (EQ tab, Manual)"),
+            (DeviceModel::Mv6Gen2, "Flatten 5-band EQ (EQ tab, Advanced)"),
+        ] {
+            let app = App {
+                device_model: model,
+                help_visible: true,
+                ..App::default()
+            };
+            let line = format!("║  {:<19}{expected}  ║", "f");
+            for (width, height) in [(120, 40), MIN_SIZE] {
+                let (text, _) = render_text(draw, &app, width, height);
+                assert!(
+                    text.contains(&line),
+                    "{model:?} help at {width}x{height} missing {line:?}\n{text}"
+                );
+            }
+        }
+        let newest = "10000.20000.30000.40000";
+        let mut app = App {
+            device_model: DeviceModel::Mv6Gen2,
+            firmware_notice_visible: true,
+            latest_firmware: Some(crate::firmware::newest_for_every_model(newest)),
+            ..App::default()
+        };
+        app.device_state.firmware_version = "1.0.0.1".into();
+        let line = format!("║  Update {newest} is available for this device.  ║");
+        for (width, height) in [(120, 40), MIN_SIZE] {
+            let (text, _) = render_text(draw, &app, width, height);
+            assert!(
+                text.contains(&line),
+                "firmware notice at {width}x{height} missing {line:?}\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn device_name_hints_drop_whole_instead_of_clipping() {
+        const EDIT_HINT: &str = "[Enter] save  [Esc/click outside] cancel";
+        const RENAME_HINT: &str = "[Enter] rename";
+        let max_name = "A".repeat(crate::protocol::DEVICE_NAME_MAX_LEN);
+
+        for model in MODELS.into_iter().filter(|m| m.has_device_rename()) {
+            let render_row = |app: &App, width: u16, height: u16| {
+                let (text, _) = render_text(draw, app, width, height);
+                let row = text
+                    .lines()
+                    .find(|line| line.contains("Device Name"))
+                    .expect("Device Name row")
+                    .to_string();
+                let status = text.lines().last().unwrap_or_default().to_string();
+                (row, status)
+            };
+
+            // 76-col inner width at 80x24: 17 ("  Device Name  : ") + 17 (16 chars + '_')
+            // + 42 (edit hint) = 76 fits; 17 chars overflows by 1 and must drop whole.
+            for (draft, expect_hint) in [
+                ("A".repeat(16), true),
+                ("A".repeat(17), false),
+                ("Fake Shure MV6 Gen 2".to_string(), false),
+                (max_name.clone(), false),
+            ] {
+                let app = App {
+                    device_model: model,
+                    active_tab: Tab::Info,
+                    focus: Focus::DeviceName,
+                    editing_device_name: true,
+                    name_draft: draft.clone(),
+                    ..App::default()
+                };
+                let (row, status) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert!(row.contains(&format!("{draft}_")), "{model:?}: {row:?}");
+                assert_eq!(row.contains(EDIT_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+                assert!(status.contains("[Enter] save"), "{model:?}: {status:?}");
+            }
+
+            // At 120x40 even the longest allowed draft fits the inline edit hint.
+            let wide_app = App {
+                device_model: model,
+                active_tab: Tab::Info,
+                focus: Focus::DeviceName,
+                editing_device_name: true,
+                name_draft: max_name.clone(),
+                ..App::default()
+            };
+            let (row, _) = render_row(&wide_app, 120, 40);
+            assert!(row.contains(EDIT_HINT), "{model:?}: {row:?}");
+
+            // Focused (not editing): short name shows "[Enter] rename", overlong drops it whole.
+            for (name, expect_hint) in [("A".repeat(43), true), ("A".repeat(44), false)] {
+                let mut app = App {
+                    device_model: model,
+                    active_tab: Tab::Info,
+                    focus: Focus::DeviceName,
+                    ..App::default()
+                };
+                app.device_state.device_name = name;
+                let (row, _) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert_eq!(row.contains(RENAME_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preset_name_hints_drop_whole_instead_of_clipping() {
+        const EDIT_HINT: &str = "[Enter] save  [Esc/click outside] cancel";
+        const RENAME_HINT: &str = "[Enter] rename";
+
+        let make_app = |model: DeviceModel, name: &str, editing: bool, draft: &str| {
+            let mut app = App {
+                device_model: model,
+                active_tab: Tab::Presets,
+                focus: Focus::PresetName(0),
+                editing_preset_name: editing,
+                editing_preset_index: 0,
+                name_draft: draft.to_string(),
+                ..App::default()
+            };
+            app.presets[0] = Some(crate::presets::PresetSlot::from_device_state(
+                name,
+                &app.device_state,
+                model,
+            ));
+            app
+        };
+
+        let render_row = |app: &App, width: u16, height: u16| {
+            let (text, _) = render_text(draw, app, width, height);
+            let mut lines = text.lines();
+            lines
+                .find(|line| line.contains("Preset 1"))
+                .expect("Preset 1 border");
+            let row = lines.next().expect("Preset 1 name row").to_string();
+            let status = text.lines().last().unwrap_or_default().to_string();
+            (row, status)
+        };
+
+        for model in MODELS {
+            // 74-col inner width at 80x24: 2 ("  ") + 30 (29 ASCII + '_') + 42 (edit hint) = 74
+            // fits; 30 and 40 ASCII chars overflow and drop the inline hint whole.
+            for (draft, expect_hint) in [
+                ("A".repeat(29), true),
+                ("A".repeat(30), false),
+                ("A".repeat(40), false),
+            ] {
+                let app = make_app(model, "Voice", true, &draft);
+                let (row, status) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert!(row.contains(&format!("{draft}_")), "{model:?}: {row:?}");
+                assert_eq!(row.contains(EDIT_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+                assert!(status.contains("[Enter] save"), "{model:?}: {status:?}");
+            }
+
+            // Focused (not editing) with double-width CJK characters:
+            // 2 + 28*2 + 16 = 74 fits; 29 and 32 CJK chars overflow and drop "[Enter] rename".
+            for (name, expect_hint) in [
+                ("あ".repeat(28), true),
+                ("あ".repeat(29), false),
+                ("あ".repeat(32), false),
+            ] {
+                let app = make_app(model, &name, false, "");
+                let (row, _) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert_eq!(row.contains(RENAME_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+            }
+
+            // At 120x40 (114-col inner width): 40 ASCII fits; 40 CJK (2 + 81 + 42 = 125) drops.
+            let ascii_wide = make_app(model, "Voice", true, &"A".repeat(40));
+            let (row, _) = render_row(&ascii_wide, 120, 40);
+            assert!(row.contains(EDIT_HINT), "{model:?}: {row:?}");
+
+            let cjk_wide = make_app(model, "Voice", true, &"あ".repeat(40));
+            let (row, _) = render_row(&cjk_wide, 120, 40);
+            assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+        }
     }
 
     #[test]
@@ -5563,6 +5979,57 @@ mod tests {
         assert!(header_text(&demo).contains("[DEMO"));
     }
 
+    #[test]
+    fn gen1_eq_enable_highlights_label_and_shows_hint_when_focused() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for (width, height) in [MIN_SIZE, (120, 40)] {
+            for (focus, expected_fg, expects_hint) in [
+                (Focus::EqEnable, C_FOCUS, true),
+                (Focus::EqBandSelect, C_DIM, false),
+            ] {
+                let mut app = App {
+                    device_model: DeviceModel::Mvx2u,
+                    active_tab: Tab::Eq,
+                    focus,
+                    ..App::default()
+                };
+                app.device_state.mode = InputMode::Manual;
+                let mut terminal =
+                    Terminal::new(TestBackend::new(width, height)).expect("terminal");
+                terminal
+                    .draw(|f| {
+                        draw(f, &app);
+                    })
+                    .expect("draw");
+                let buffer = terminal.backend().buffer();
+                let text = buffer_text(buffer);
+                assert_eq!(
+                    text.contains("[Enter] toggle"),
+                    expects_hint,
+                    "{focus:?} at {width}x{height}:\n{text}"
+                );
+                let (eq_x, eq_y) = text
+                    .lines()
+                    .enumerate()
+                    .find_map(|(y, line)| {
+                        line.find("EQ:").map(|byte| {
+                            (
+                                u16::try_from(line[..byte].chars().count()).expect("col"),
+                                u16::try_from(y).expect("row"),
+                            )
+                        })
+                    })
+                    .expect("EQ: label on screen");
+                assert_eq!(
+                    buffer[(eq_x, eq_y)].fg,
+                    expected_fg,
+                    "{focus:?} at {width}x{height}"
+                );
+            }
+        }
+    }
+
     // ── enum_options ──────────────────────────────────────────────────────────
     //
     // Single source of truth for the ▶ marker on every Enter-cycled control
@@ -5603,6 +6070,66 @@ mod tests {
             HpfFrequency::Off,
         );
         assert!(opts.iter().all(|(_, selected)| !*selected));
+    }
+
+    // ── format_dbfs ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn format_dbfs_omits_sign_at_zero_and_marks_positive_peaks() {
+        for (x10, expected) in [
+            (-600, "-60.0"),
+            (-125, "-12.5"),
+            (-1, "-0.1"),
+            (0, "0.0"),
+            (1, "+0.1"),
+            (15, "+1.5"),
+            (200, "+20.0"),
+        ] {
+            assert_eq!(format_dbfs(x10), expected, "{x10} tenths");
+        }
+    }
+
+    #[test]
+    fn meter_and_gain_check_format_zero_and_over_full_scale_dbfs_the_same() {
+        use crate::gain_check::{Advice, Outcome};
+
+        let now = std::time::Instant::now();
+        for (x10, expected, forbidden) in [(0, "0.0", Some("+0.0")), (15, "+1.5", None)] {
+            let mut app = App {
+                device_model: DeviceModel::Mvx2uGen2,
+                meter_clock: Some(now),
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.peak_window.lock().expect("peak_window").push(now, x10);
+            app.gain_check = Some(GainCheck::Done(Outcome {
+                loudest_x10: Some(x10),
+                advice: Advice::Change(120),
+                own_input: true,
+            }));
+
+            for (width, height) in [(120, 40), MIN_SIZE] {
+                let (text, _) = render_text(draw, &app, width, height);
+                assert!(
+                    text.contains(&format!("{expected} dBFS")),
+                    "{x10} at {width}x{height}: missing meter reading\n{text}"
+                );
+                assert!(
+                    text.contains(&format!("pk {expected}")),
+                    "{x10} at {width}x{height}: missing peak-hold reading\n{text}"
+                );
+                assert!(
+                    text.contains(&format!("Clipping at   {expected} dBFS")),
+                    "{x10} at {width}x{height}: missing gain-check reading\n{text}"
+                );
+                if let Some(bad) = forbidden {
+                    assert!(
+                        !text.contains(bad),
+                        "{x10} at {width}x{height}: unexpected {bad:?}\n{text}"
+                    );
+                }
+            }
+        }
     }
 
     // ── meter_color ───────────────────────────────────────────────────────────
@@ -5678,5 +6205,57 @@ mod tests {
             center.abs_diff(expected_col) <= 2,
             "'-24' centre at col {center}, expected ~{expected_col}"
         );
+    }
+
+    /// Focused LED cycle rows keep their `[ value ]` in white `C_TEXT` — the
+    /// thick lime border and title from `card_block()` already mark focus.
+    #[test]
+    fn focused_led_cycle_rows_keep_values_white() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let cases = [
+            (DeviceModel::Mv7Plus, Focus::LedBehavior, "[ Live ]"),
+            (DeviceModel::Mv7Plus, Focus::LedBrightness, "[ High ]"),
+            (DeviceModel::Mv7Plus, Focus::LedTheme, "[ Default ]"),
+        ];
+        for (model, focus, value) in cases {
+            let app = App {
+                device_model: model,
+                active_tab: Tab::Led,
+                focus,
+                ..App::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+            terminal
+                .draw(|f| {
+                    draw(f, &app);
+                })
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            let text = buffer_text(buffer);
+            let (row_idx, col_idx) = text
+                .lines()
+                .enumerate()
+                .find_map(|(y, line)| {
+                    line.find(value)
+                        .map(|byte| (y as u16, line[..byte].chars().count() as u16))
+                })
+                .unwrap_or_else(|| panic!("{model:?} {focus:?}: {value:?} missing\n{text}"));
+            for offset in 0..value.chars().count() as u16 {
+                let cell = &buffer[(col_idx + offset, row_idx)];
+                assert_eq!(
+                    cell.fg, C_TEXT,
+                    "{model:?} {focus:?}: {value:?} cell {offset} should be C_TEXT"
+                );
+                assert!(
+                    cell.modifier.contains(Modifier::BOLD),
+                    "{model:?} {focus:?}: {value:?} cell {offset} should stay bold"
+                );
+            }
+            // The focused row's left border is thick lime (`C_FOCUS`).
+            let border = &buffer[(1, row_idx)];
+            assert_eq!(border.symbol(), "┃", "{model:?} {focus:?} thick border");
+            assert_eq!(border.fg, C_FOCUS, "{model:?} {focus:?} focus border");
+        }
     }
 }

@@ -1,10 +1,10 @@
 {"scenario": "led-mv7-live-meter-night-mode", "models": ["mv7"]}
 {"click_on": "LED"}
-{"expect": {"tab": "Led", "focus": "LedLiveMeter"}}
+{"expect": {"tab": "Led", "focus": "LedLiveMeter", "screen_contains": ["Live Meter:  ● ON   [Enter] toggle", "Night Mode:  ○ OFF"], "screen_not_contains": ["[Enter] cycle", "[ ON ]", "[ OFF ]"], "style": {"text": "● ON", "fg": "C_SUCCESS"}}}
 {"key": "Enter"}
-{"expect": {"status": "Live Meter → OFF", "text_sent": "meterMode off", "state": {"led_live_meter": false}}}
+{"expect": {"status": "Live Meter → OFF", "text_sent": "meterMode off", "state": {"led_live_meter": false}, "screen_contains": "Live Meter:  ○ OFF  [Enter] toggle", "style": {"text": "○ OFF", "fg": "C_DIM"}}}
 {"key": "Down"}
 {"key": "Enter"}
-{"expect": {"focus": "LedNightMode", "status": "Night Mode → ON", "text_sent": "dimMode on", "state": {"led_night_mode": true}}}
+{"expect": {"focus": "LedNightMode", "status": "Night Mode → ON", "text_sent": "dimMode on", "state": {"led_night_mode": true}, "screen_contains": ["Live Meter:  ○ OFF", "Night Mode:  ● ON   [Enter] toggle"], "style": {"text": "● ON", "fg": "C_SUCCESS"}}}
 {"key": "Down"}
 {"expect": {"focus": "LedLiveMeter", "no_packets": true}}

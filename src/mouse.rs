@@ -690,6 +690,7 @@ mod tests {
             );
             assert_eq!(app.device_state.gain_tenths, 0);
             app.device_state.mv6_gain_locked = true;
+            app.set_ok("Mic Level → 1%");
             let action = dispatch(
                 &mut app,
                 &hits,
@@ -699,6 +700,11 @@ mod tests {
             if model.has_gain_lock() {
                 assert!(action.is_none());
                 assert_eq!(app.device_state.gain_tenths, 0);
+                assert!(app.status_is_error);
+                assert_eq!(
+                    app.status_message,
+                    "Gain is locked — turn Gain Lock off first."
+                );
             } else {
                 assert!(matches!(action, Some(DeviceAction::SetGain(_))));
                 assert_eq!(app.device_state.gain_tenths, model.gain_step_tenths());
