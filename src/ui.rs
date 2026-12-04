@@ -113,13 +113,39 @@ fn alert_block(title: &str, focused: bool, alert: Option<Color>) -> Block<'stati
 /// `spans`, then the focused control's key `hint` while `focused`, as long as
 /// the line still fits `width`. A hint that doesn't fit is left out rather than
 /// cut mid-word; the status bar and help list the same keys.
-fn with_hint<'a>(mut spans: Vec<Span<'a>>, focused: bool, hint: &'a str, width: u16) -> Line<'a> {
-    let hint = Span::styled(hint, Style::default().fg(C_DIM));
+fn with_hint<'a>(spans: Vec<Span<'a>>, focused: bool, hint: &'a str, width: u16) -> Line<'a> {
+    with_colored_hint(spans, focused, hint, C_DIM, width)
+}
+
+fn with_colored_hint<'a>(
+    mut spans: Vec<Span<'a>>,
+    show: bool,
+    hint: &'a str,
+    color: Color,
+    width: u16,
+) -> Line<'a> {
+    let hint = Span::styled(hint, Style::default().fg(color));
     let used: usize = spans.iter().map(Span::width).sum();
-    if focused && used + hint.width() <= usize::from(width) {
+    if show && used + hint.width() <= usize::from(width) {
         spans.push(hint);
     }
     Line::from(spans)
+}
+
+/// `spans`, then the name-editing hint while `editing` or `[Enter] rename`
+/// while `can_rename`, left out whole when the line wouldn't fit `width`.
+fn with_name_hint<'a>(
+    spans: Vec<Span<'a>>,
+    editing: bool,
+    can_rename: bool,
+    width: u16,
+) -> Line<'a> {
+    let (hint, color) = if editing {
+        ("  [Enter] save  [Esc/click outside] cancel", C_ACCENT)
+    } else {
+        ("  [Enter] rename", C_DIM)
+    };
+    with_colored_hint(spans, editing || can_rename, hint, color, width)
 }
 
 /// A slider: its label, the value in bold accent and the adjust hint (while
@@ -3217,17 +3243,6 @@ fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
         }
     };
 
-    let hint = if editing {
-        Span::styled(
-            "  [Enter] save  [Esc/click outside] cancel",
-            Style::default().fg(C_ACCENT),
-        )
-    } else if focused && app.presets[index].is_some() {
-        Span::styled("  [Enter] rename", Style::default().fg(C_DIM))
-    } else {
-        Span::raw("")
-    };
-
     let summary_line = match &app.presets[index] {
         Some(slot) if !editing => Line::from(Span::styled(
             slot.summary(app.device_model),
@@ -3243,37 +3258,39 @@ fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
         _ => Line::from(""),
     };
 
+    let border = Block::default()
+        .title(Span::styled(
+            format!("  Preset {}  ", index + 1),
+            title_style,
+        ))
+        .borders(Borders::TOP | Borders::LEFT | Borders::RIGHT)
+        .border_type(if focused || editing {
+            BorderType::Thick
+        } else {
+            BorderType::Rounded
+        })
+        .border_style(Style::default().fg(border_color))
+        .padding(Padding::horizontal(1));
+
     let content = vec![
-        Line::from(vec![
-            Span::styled(
+        with_name_hint(
+            vec![Span::styled(
                 format!("  {name_text}"),
                 if editing {
                     Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(C_TEXT)
                 },
-            ),
-            hint,
-        ]),
+            )],
+            editing,
+            focused && app.presets[index].is_some(),
+            border.inner(area).width,
+        ),
         summary_line,
     ];
 
     let block = Paragraph::new(content)
-        .block(
-            Block::default()
-                .title(Span::styled(
-                    format!("  Preset {}  ", index + 1),
-                    title_style,
-                ))
-                .borders(Borders::TOP | Borders::LEFT | Borders::RIGHT)
-                .border_type(if focused || editing {
-                    BorderType::Thick
-                } else {
-                    BorderType::Rounded
-                })
-                .border_style(Style::default().fg(border_color))
-                .padding(Padding::horizontal(1)),
-        )
+        .block(border)
         .style(Style::default().bg(C_BG));
     f.render_widget(block, area);
 }
@@ -3432,21 +3449,15 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
         } else {
             (ds.device_name.clone(), focused_style(focused))
         };
-        let hint = if editing {
-            Span::styled(
-                "  [Enter] save  [Esc/click outside] cancel",
-                Style::default().fg(C_ACCENT),
-            )
-        } else if focused {
-            Span::styled("  [Enter] rename", Style::default().fg(C_DIM))
-        } else {
-            Span::raw("")
-        };
-        lines.push(Line::from(vec![
-            Span::styled("  Device Name  : ", Style::default().fg(C_DIM)),
-            Span::styled(name, name_style),
-            hint,
-        ]));
+        lines.push(with_name_hint(
+            vec![
+                Span::styled("  Device Name  : ", Style::default().fg(C_DIM)),
+                Span::styled(name, name_style),
+            ],
+            editing,
+            focused,
+            border.inner(area).width,
+        ));
     } else if ds.device_name != "Unknown" {
         lines.push(Line::from(vec![
             Span::styled("  Device Name  : ", Style::default().fg(C_DIM)),
@@ -5472,6 +5483,157 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn device_name_hints_drop_whole_instead_of_clipping() {
+        const EDIT_HINT: &str = "[Enter] save  [Esc/click outside] cancel";
+        const RENAME_HINT: &str = "[Enter] rename";
+        let max_name = "A".repeat(crate::protocol::DEVICE_NAME_MAX_LEN);
+
+        for model in MODELS.into_iter().filter(|m| m.has_device_rename()) {
+            let render_row = |app: &App, width: u16, height: u16| {
+                let (text, _) = render_text(draw, app, width, height);
+                let row = text
+                    .lines()
+                    .find(|line| line.contains("Device Name"))
+                    .expect("Device Name row")
+                    .to_string();
+                let status = text.lines().last().unwrap_or_default().to_string();
+                (row, status)
+            };
+
+            // 76-col inner width at 80x24: 17 ("  Device Name  : ") + 17 (16 chars + '_')
+            // + 42 (edit hint) = 76 fits; 17 chars overflows by 1 and must drop whole.
+            for (draft, expect_hint) in [
+                ("A".repeat(16), true),
+                ("A".repeat(17), false),
+                ("Fake Shure MV6 Gen 2".to_string(), false),
+                (max_name.clone(), false),
+            ] {
+                let app = App {
+                    device_model: model,
+                    active_tab: Tab::Info,
+                    focus: Focus::DeviceName,
+                    editing_device_name: true,
+                    name_draft: draft.clone(),
+                    ..App::default()
+                };
+                let (row, status) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert!(row.contains(&format!("{draft}_")), "{model:?}: {row:?}");
+                assert_eq!(row.contains(EDIT_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+                assert!(status.contains("[Enter] save"), "{model:?}: {status:?}");
+            }
+
+            // At 120x40 even the longest allowed draft fits the inline edit hint.
+            let wide_app = App {
+                device_model: model,
+                active_tab: Tab::Info,
+                focus: Focus::DeviceName,
+                editing_device_name: true,
+                name_draft: max_name.clone(),
+                ..App::default()
+            };
+            let (row, _) = render_row(&wide_app, 120, 40);
+            assert!(row.contains(EDIT_HINT), "{model:?}: {row:?}");
+
+            // Focused (not editing): short name shows "[Enter] rename", overlong drops it whole.
+            for (name, expect_hint) in [("A".repeat(43), true), ("A".repeat(44), false)] {
+                let mut app = App {
+                    device_model: model,
+                    active_tab: Tab::Info,
+                    focus: Focus::DeviceName,
+                    ..App::default()
+                };
+                app.device_state.device_name = name;
+                let (row, _) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert_eq!(row.contains(RENAME_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preset_name_hints_drop_whole_instead_of_clipping() {
+        const EDIT_HINT: &str = "[Enter] save  [Esc/click outside] cancel";
+        const RENAME_HINT: &str = "[Enter] rename";
+
+        let make_app = |model: DeviceModel, name: &str, editing: bool, draft: &str| {
+            let mut app = App {
+                device_model: model,
+                active_tab: Tab::Presets,
+                focus: Focus::PresetName(0),
+                editing_preset_name: editing,
+                editing_preset_index: 0,
+                name_draft: draft.to_string(),
+                ..App::default()
+            };
+            app.presets[0] = Some(crate::presets::PresetSlot::from_device_state(
+                name,
+                &app.device_state,
+                model,
+            ));
+            app
+        };
+
+        let render_row = |app: &App, width: u16, height: u16| {
+            let (text, _) = render_text(draw, app, width, height);
+            let mut lines = text.lines();
+            lines
+                .find(|line| line.contains("Preset 1"))
+                .expect("Preset 1 border");
+            let row = lines.next().expect("Preset 1 name row").to_string();
+            let status = text.lines().last().unwrap_or_default().to_string();
+            (row, status)
+        };
+
+        for model in MODELS {
+            // 74-col inner width at 80x24: 2 ("  ") + 30 (29 ASCII + '_') + 42 (edit hint) = 74
+            // fits; 30 and 40 ASCII chars overflow and drop the inline hint whole.
+            for (draft, expect_hint) in [
+                ("A".repeat(29), true),
+                ("A".repeat(30), false),
+                ("A".repeat(40), false),
+            ] {
+                let app = make_app(model, "Voice", true, &draft);
+                let (row, status) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert!(row.contains(&format!("{draft}_")), "{model:?}: {row:?}");
+                assert_eq!(row.contains(EDIT_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+                assert!(status.contains("[Enter] save"), "{model:?}: {status:?}");
+            }
+
+            // Focused (not editing) with double-width CJK characters:
+            // 2 + 28*2 + 16 = 74 fits; 29 and 32 CJK chars overflow and drop "[Enter] rename".
+            for (name, expect_hint) in [
+                ("あ".repeat(28), true),
+                ("あ".repeat(29), false),
+                ("あ".repeat(32), false),
+            ] {
+                let app = make_app(model, &name, false, "");
+                let (row, _) = render_row(&app, MIN_SIZE.0, MIN_SIZE.1);
+                assert_eq!(row.contains(RENAME_HINT), expect_hint, "{model:?}: {row:?}");
+                if !expect_hint {
+                    assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+                }
+            }
+
+            // At 120x40 (114-col inner width): 40 ASCII fits; 40 CJK (2 + 81 + 42 = 125) drops.
+            let ascii_wide = make_app(model, "Voice", true, &"A".repeat(40));
+            let (row, _) = render_row(&ascii_wide, 120, 40);
+            assert!(row.contains(EDIT_HINT), "{model:?}: {row:?}");
+
+            let cjk_wide = make_app(model, "Voice", true, &"あ".repeat(40));
+            let (row, _) = render_row(&cjk_wide, 120, 40);
+            assert!(!row.contains('['), "{model:?}: clipped hint in {row:?}");
+        }
     }
 
     #[test]
