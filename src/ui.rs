@@ -1394,6 +1394,7 @@ fn summary_rows(model: DeviceModel) -> &'static [SummaryRow] {
             R::GainLock,
             R::Phantom,
             R::Tone,
+            R::Eq,
             R::Limiter,
             R::Compressor,
             R::Denoiser,
@@ -1562,11 +1563,18 @@ fn summary_value(ds: &DeviceState, model: DeviceModel, row: SummaryRow) -> Optio
         },
         SummaryRow::Eq => match model {
             DeviceModel::Mv7 => text(ds.eq_preset.to_string()),
-            DeviceModel::Mvx2u
-            | DeviceModel::Mvx2uGen2
-            | DeviceModel::Mv6
-            | DeviceModel::Mv6Gen2
-            | DeviceModel::Mv7Plus => {
+            // The Gen 2's 5-band EQ has no master bypass, and applies in Manual
+            // mode only (Auto mode has the Tone slider instead).
+            DeviceModel::Mvx2uGen2 if !manual => return None,
+            DeviceModel::Mvx2uGen2 => text(
+                if ds.eq_bands.iter().all(|band| band.gain_db == 0) {
+                    "Flat"
+                } else {
+                    "Custom"
+                }
+                .to_string(),
+            ),
+            DeviceModel::Mvx2u | DeviceModel::Mv6 | DeviceModel::Mv6Gen2 | DeviceModel::Mv7Plus => {
                 if ds.eq_enabled {
                     Span::styled("Enabled", Style::default().fg(C_SUCCESS))
                 } else {
@@ -3597,15 +3605,21 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
         ],
         DeviceModel::Mvx2uGen2 => &[
             ("  Phantom Pwr  : ", "48V"),
-            ("  EQ           : ", "5 bands, −8 to +6 dB in 0.5 dB steps"),
+            (
+                "  EQ           : ",
+                "5 bands, −8 to +6 dB in 0.5 dB steps (Manual mode)",
+            ),
             ("  HPF          : ", "Off / 75 Hz / 150 Hz"),
-            ("  Compressor   : ", "Off / Light / Medium / Heavy"),
-            ("  Limiter      : ", "On / Off"),
+            (
+                "  Compressor   : ",
+                "Off / Light / Medium / Heavy (Manual mode)",
+            ),
+            ("  Limiter      : ", "On / Off (Manual mode)"),
             ("  Denoiser     : ", "On / Off"),
             ("  Popper Stop. : ", "On / Off"),
             (
                 "  Tone         : ",
-                "Dark (−100%) → Natural → Bright (+100%)",
+                "Dark (−100%) → Natural → Bright (+100%) (Auto mode)",
             ),
             ("  Gain Lock    : ", "On / Off (Manual mode)"),
             ("  Monitor Mix  : ", "Mic Level, Playback Level 0–100%"),
@@ -4634,6 +4648,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mvx2u_gen2_summary_shows_eq_in_manual_and_tone_in_auto() {
+        let mut app = App {
+            device_model: DeviceModel::Mvx2uGen2,
+            device_state: crate::protocol::DeviceState {
+                mode: InputMode::Manual,
+                ..crate::protocol::DeviceState::default()
+            },
+            ..App::default()
+        };
+        let (flat, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+        assert!(flat.contains("EQ          : Flat"), "{flat}");
+        assert!(!flat.contains("Tone        :"), "{flat}");
+
+        app.device_state.eq_bands[2].gain_db = -15;
+        let (custom, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+        assert!(custom.contains("EQ          : Custom"), "{custom}");
+        assert!(!custom.contains("Tone        :"), "{custom}");
+
+        app.device_state.mode = InputMode::Auto;
+        let (auto, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+        assert!(auto.contains("Tone        : Natural"), "{auto}");
+        assert!(!auto.contains("EQ          :"), "{auto}");
+    }
+
+    #[test]
+    fn mvx2u_gen2_info_tab_qualifies_mode_restricted_capabilities() {
+        let app = App {
+            device_model: DeviceModel::Mvx2uGen2,
+            active_tab: Tab::Info,
+            ..App::default()
+        };
+        let (text, _) = render_text(draw, &app, 120, 40);
+        for expected in [
+            "EQ           : 5 bands, −8 to +6 dB in 0.5 dB steps (Manual mode)",
+            "Compressor   : Off / Light / Medium / Heavy (Manual mode)",
+            "Limiter      : On / Off (Manual mode)",
+            "Tone         : Dark (−100%) → Natural → Bright (+100%) (Auto mode)",
+            "Gain Lock    : On / Off (Manual mode)",
+        ] {
+            assert!(
+                text.contains(expected),
+                "MVX2U Gen 2 Info tab lacks {expected:?}:\n{text}"
+            );
+        }
+    }
+
     // ── Rendering smoke test ──────────────────────────────────────────────────
 
     #[test]
@@ -5089,6 +5150,7 @@ mod tests {
             [
                 "Gain           : 24 dB → 40 dB",
                 "Phantom        : OFF → 48V ON (caution)",
+                "EQ             : Flat → Custom",
                 format!("Mic Level      : {}% → 80%", current.monitor_mix).as_str(),
                 format!("Playback Level : {}% → 20%", current.playback_mix).as_str(),
                 "EQ Band 2      : +0.0 dB → +2.0 dB",

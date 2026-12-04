@@ -109,14 +109,14 @@ Mvx2u preset load matches 8a2d306e328561ce
 Mvx2u firmware update main 334e0b6ff7bac763
 Mvx2u firmware update info 38328d91fd5719fd
 Mvx2u firmware update notice 334e0b6ff7bac763
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Gain 39acbe594c6ced2e
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainLock 9bdc1c3a18ac9fd6
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainCheck 7688747cd64d71cd
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 MonitorMix fd9b1be1c4946af3
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 PlaybackMix ea88a24422c2f548
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Phantom 9dde98787a35f112
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mode bb806d478911b634
-Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mute eaff965ac3f169c8
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Gain 63ab51f18f58c9ff
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainLock fd2242365056ab37
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 GainCheck a4ee55930772e946
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 MonitorMix a1fb5054ead591ac
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 PlaybackMix 4359682d3f8a4fd5
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Phantom 5ca592ed5f1ed7d5
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mode 066efcb9857097f5
+Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mute 0bb5a23b996f8651
 Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqBandSelect 677e8a68d4f6a380
 Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 2104a61624909c75
 Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 5aaf15247d9802cb
@@ -134,16 +134,16 @@ Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetName(2)
 Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Manual adv=false muted=false locked=false Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 FactoryReset 42aaa52571774b36
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Gain e38d5bad5ed33a0f
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainLock fbf7c3183e918ba0
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainCheck 55b0c3896df7cf38
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 MonitorMix 565430f98f529cc4
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 PlaybackMix b5ffd4cc91a1b64d
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Phantom 9e4b372ab2abfa25
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mode 7dd01418fc153403
-Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mute 95aa5e5febea313f
+Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Manual adv=false muted=false locked=false Info band=0 FactoryReset 4cdb50f6a47d9989
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Gain fe0665cabc7798b6
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainLock d1a1de0a49fe4c99
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 GainCheck 1b25106449eb949f
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 MonitorMix af00e6cff9ca60c3
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 PlaybackMix d2828934468a83d8
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Phantom 870ada7c7c5acdda
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mode d7df44a38eb83982
+Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mute 44351840087d02c6
 Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqBandSelect 677e8a68d4f6a380
 Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 2104a61624909c75
 Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 5aaf15247d9802cb
@@ -161,8 +161,8 @@ Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetName(2) 6
 Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Manual adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 FactoryReset 42aaa52571774b36
+Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Manual adv=false muted=true locked=true Info band=0 FactoryReset 4cdb50f6a47d9989
 Mvx2uGen2 Auto adv=false muted=false locked=false Main band=0 Mode 29b74a298d4b2567
 Mvx2uGen2 Auto adv=false muted=false locked=false Main band=0 Mute 847c686aa34c7ac3
 Mvx2uGen2 Auto adv=false muted=false locked=false Main band=0 MonitorMix 01402b09841fa55a
@@ -180,8 +180,8 @@ Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetName(2) 6
 Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Auto adv=false muted=false locked=false Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 FactoryReset 42aaa52571774b36
+Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Auto adv=false muted=false locked=false Info band=0 FactoryReset 4cdb50f6a47d9989
 Mvx2uGen2 Auto adv=false muted=true locked=true Main band=0 Mode 24b6a2197897f7ec
 Mvx2uGen2 Auto adv=false muted=true locked=true Main band=0 Mute e1f29341b37a6e70
 Mvx2uGen2 Auto adv=false muted=true locked=true Main band=0 MonitorMix 1a2ab6abc42fc6b9
@@ -199,8 +199,8 @@ Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(2) 662
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 7088db96f405390c
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) d5d7ee35d4d74acd
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
-Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName ed7d44c23fd83906
-Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 42aaa52571774b36
+Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName b0b80c72d1995779
+Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 4cdb50f6a47d9989
 Mvx2uGen2 help e8a882d837607176
 Mvx2uGen2 never read muted=false 4c87cbaeb5345c1d
 Mvx2uGen2 never read muted=true 32fc4ec699a994fb
@@ -215,10 +215,10 @@ Mvx2uGen2 gain check good f1bc568c4d2d6215
 Mvx2uGen2 gain check at max 9242b67002105871
 Mvx2uGen2 gain check at 0 dB 17ded56d10e49604
 Mvx2uGen2 gain check no signal 7ab2f8c1df916f93
-Mvx2uGen2 preset load changes 223b1b6af3ef36d3
+Mvx2uGen2 preset load changes 5ca685a30b847789
 Mvx2uGen2 preset load matches 1a0b8a294848ffe4
 Mvx2uGen2 firmware update main 9f86eda24b5cece7
-Mvx2uGen2 firmware update info 24887f04a911f90c
+Mvx2uGen2 firmware update info 79ccb4097e3af9a7
 Mvx2uGen2 firmware update notice 53699ead058b0ee2
 Mv6 Manual adv=false muted=false locked=false Main band=0 Gain 12240c7aa8aa74d2
 Mv6 Manual adv=false muted=false locked=false Main band=0 GainLock 8dc72ad468668312
