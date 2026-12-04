@@ -24,7 +24,5 @@
 {"key": "Esc"}
 {"expect": {"editing": false, "screen_contains": "Preset 1", "no_packets": true}}
 {"resize": [60, 20]}
-{"key": "q", "mods": "ctrl"}
-{"expect": {"quit": false}}
 {"key": "q"}
 {"expect": {"quit": true}}

@@ -44,7 +44,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `nav-focus-ring` | all | fake | Main starts on Mode; ↑/↓ walk Mode → Mute → Gain; `j`/`k` move like ↓/↑ |
 | `help-overlay` | all | fake, demo | `?` opens and closes help, Esc closes it, and keys and clicks behind it do nothing |
 | `mouse-click-targets` | all | fake, demo | Every control's click region focuses that control and sends nothing, at sizes from 80x24 (the minimum) to 120x50 |
-| `terminal-too-small` | all | fake, demo | Below 80x24 only the size notice draws: keys, clicks and the wheel change nothing, `q` and Ctrl+Q don't quit while a name is being edited, and only `q` / Ctrl+C quit otherwise |
+| `terminal-too-small` | all | fake, demo | Below 80x24 only the size notice draws: keys, clicks and the wheel change nothing, `q` and Ctrl+Q don't quit while a name is being edited (only Ctrl+C does), and `q` quits otherwise |
 | `mouse-wheel-adjusts-gain` | all but MV7 | fake | The wheel over Gain steps it ±1 dB; the wheel over Mode only focuses it |
 | `mouse-click-selects-option` | all | fake | A click on the active pill of the focused Input Mode strip, or on its label, sends nothing; a click on the other pill switches to it |
 | `quit` | all | fake, demo | `q` quits without sending anything |
