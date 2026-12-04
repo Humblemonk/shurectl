@@ -1,0 +1,30 @@
+{"scenario": "refresh-while-busy-keeps-settings", "models": "all", "modes": ["fake"]}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"state": {"muted": true}}}
+{"key": "Down"}
+{"expect": {"focus": "Gain"}}
+{"device": {"busy": true, "muted": false}}
+{"key": "r"}
+{"expect": {"connected": true, "status_is_error": true, "status": "Another shurectl has the device: mute shown OFF. Press r to retry.", "focus": "Gain", "tab": "Main", "state": {"muted": false, "gain_tenths": 240}, "screen_contains": "24 dB", "screen_not_contains": "● ON"}}
+{"device": {"busy": false}}
+{"key": "Up", "repeat": 2}
+{"key": "Enter"}
+{"expect": {"no_packets": true, "status_is_error": true, "status": "press r to retry", "state": {"mode": "Manual"}}}
+{"key": "Down", "repeat": 2}
+{"key": "Right"}
+{"expect": {"no_packets": true, "status_is_error": true, "status": "press r to retry", "state": {"gain_tenths": 240}}}
+{"tick": 1000}
+{"expect": {"status_is_error": true, "state": {"muted": false}, "screen_not_contains": "changed on the device"}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false, "focus": "Gain", "state": {"muted": false, "gain_tenths": 240}}}
+{"device": {"busy": true, "muted": true}}
+{"key": "r"}
+{"expect": {"connected": true, "status_is_error": true, "status": "Another shurectl has the device: nothing read. Press r to retry.", "focus": "Gain", "state": {"muted": false, "gain_tenths": 240}, "screen_not_contains": "● ON"}}
+{"device": {"busy": false}}
+{"key": "Right"}
+{"expect": {"no_packets": true, "status_is_error": true, "status": "press r to retry", "state": {"gain_tenths": 240}}}
+{"tick": 1000}
+{"expect": {"status": "press r to retry. Mute read: ON.", "status_is_error": true, "state": {"muted": true}, "screen_not_contains": "changed on the device"}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false, "focus": "Gain", "state": {"muted": true, "gain_tenths": 240}}}

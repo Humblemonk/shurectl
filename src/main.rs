@@ -2532,11 +2532,12 @@ fn refused_while_disconnected(app: &App, action: &DeviceAction) -> bool {
     }
 }
 
-/// `r` on a device that stayed connected but didn't answer: the settings
-/// shown were read on this connection and still show, unread until `r` works,
-/// as after a failed write. Whether a replug can go unseen by the old handle
-/// is unconfirmed, so mute shows OFF as after any read that failed: Muted over
-/// a live mic is the worse mistake.
+/// `r` on a device that stayed connected but didn't answer or was busy: the
+/// settings shown were read on this connection and still show, unread until
+/// `r` works, as after a failed write. Whether a replug can go unseen by the
+/// old handle is unconfirmed, and another shurectl may have unmuted the mic,
+/// so mute shows OFF as after any read that failed: Muted over a live mic is
+/// the worse mistake.
 fn keep_read_settings_unread(app: &mut App) {
     app.state_unread = true;
     app.device_state.muted = false;
@@ -2602,15 +2603,20 @@ fn never_read_status(app: &App, e: &dyn std::fmt::Display) -> String {
     }
 }
 
-/// A readback (`r`, or a reconnect) found another shurectl holding the
-/// device. Never read, it waits as the startup readback does
-/// (`App::waiting_for_device`): no controls, and the live poll reads the
-/// device once it is free. Otherwise `busy` goes to `recover_from_failure()`.
+/// `r` on a connected device found another shurectl holding it. Never read,
+/// it waits as the startup readback does (`App::waiting_for_device`): no
+/// controls, and the live poll reads the device once it is free. Already
+/// read, the settings stay on screen marked unread with Mute OFF
+/// (`keep_read_settings_unread()`), and `busy` goes to
+/// `recover_from_failure()`.
 fn wait_if_never_read(app: &mut App, busy: anyhow::Error) -> Result<()> {
     if !app.settings_never_read {
+        keep_read_settings_unread(app);
         return Err(busy);
     }
     app.waiting_for_device = true;
+    app.device_state.muted = false;
+    app.mute_unconfirmed = true;
     app.set_ok(WAITING_FOR_DEVICE);
     Ok(())
 }
@@ -3718,28 +3724,126 @@ mod tests {
         }
     }
 
-    /// `r` or a reconnect that finds the device busy before its settings
-    /// were ever read waits as the startup readback does; once they were
-    /// read, Busy goes on to `recover_from_failure()`. `r` on a waiting
-    /// device that has since been unplugged doesn't say it is waiting.
+    /// `r` that finds a connected device busy before its settings were ever
+    /// read waits as the startup readback does; once they were read, it marks
+    /// them unread with Mute OFF and passes Busy on to
+    /// `recover_from_failure()`. `r` on a waiting device that has since been
+    /// unplugged doesn't say it is waiting.
     #[test]
     fn a_busy_read_before_any_read_waits_for_the_device() {
         let mut app = App {
             settings_never_read: true,
             device_connected: true,
+            device_state: DeviceState {
+                muted: true,
+                ..DeviceState::default()
+            },
             ..App::default()
         };
         let busy = || anyhow::Error::new(device::Busy);
         wait_if_never_read(&mut app, busy()).expect("waits");
         assert!(app.waiting_for_device && !app.status_is_error);
+        assert!(!app.device_state.muted && app.mute_unconfirmed);
         assert_eq!(app.status_message, WAITING_FOR_DEVICE);
-        let mut read = App::default();
+        let mut read = App {
+            device_state: DeviceState {
+                muted: true,
+                ..DeviceState::default()
+            },
+            ..App::default()
+        };
         let err = wait_if_never_read(&mut read, busy()).expect_err("passed on");
-        assert!(is_busy(&err) && !read.waiting_for_device);
+        assert!(
+            is_busy(&err)
+                && !read.waiting_for_device
+                && read.state_unread
+                && !read.device_state.muted
+                && read.mute_unconfirmed
+        );
         app.device_connected = false;
         app.set_err("gone");
         apply_action(&mut app, &mut None, DeviceAction::Refresh, None);
         assert_ne!(app.status_message, WAITING_FOR_DEVICE);
+    }
+
+    /// `r` on a connected device whose settings were already read, while
+    /// another shurectl holds the lock, keeps the settings marked unread with
+    /// Mute OFF so neither a live mic nor a stale non-step write can slip
+    /// through once the lock releases.
+    #[test]
+    fn a_busy_refresh_after_read_marks_state_unread_and_mute_off() {
+        for model in MODELS {
+            for initially_muted in [true, false] {
+                let fake = FakeDevice::new(model);
+                let mut device = Some(fake.open());
+                let mut app = App {
+                    device_model: model,
+                    ..App::default()
+                };
+                load_initial_state(&mut app, device.as_ref());
+                if initially_muted {
+                    let before_mute = app.device_state.clone();
+                    app.device_state.muted = true;
+                    apply_action(
+                        &mut app,
+                        &mut device,
+                        DeviceAction::SetMute(true),
+                        Some(before_mute),
+                    );
+                }
+                let before = app.device_state.clone();
+                // Another shurectl holds the device and flips mute.
+                fake.hold_elsewhere(true).expect("hold lock");
+                fake.set_muted_on_device(!initially_muted);
+                apply_action(&mut app, &mut device, DeviceAction::Refresh, Some(before));
+                assert!(
+                    app.device_connected
+                        && app.state_unread
+                        && !app.settings_never_read
+                        && !app.waiting_for_device
+                        && !app.device_state.muted
+                        && app.mute_unconfirmed
+                        && app.status_is_error,
+                    "{model:?} muted={initially_muted}: {}",
+                    app.status_message
+                );
+                let expected = if initially_muted {
+                    busy_status(BUSY_MUTE_OFF)
+                } else {
+                    busy_status("nothing read")
+                };
+                assert_eq!(app.status_message, expected, "{model:?}");
+                fake.hold_elsewhere(false).expect("release lock");
+                // Non-step and step writes stay refused until `r`; mute still goes.
+                let start = fake.log_len();
+                app.focus = app::Focus::Mode;
+                assert!(
+                    handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none(),
+                    "{model:?}: Mode key accepted while unread"
+                );
+                assert_eq!(app.status_message, STATE_UNREAD_HINT, "{model:?}");
+                let before_mode = app.device_state.clone();
+                apply_action(
+                    &mut app,
+                    &mut device,
+                    DeviceAction::SetMode(InputMode::Auto),
+                    Some(before_mode),
+                );
+                assert!(
+                    fake.log_since(start).is_empty(),
+                    "{model:?}: Mode sent while unread"
+                );
+                assert_eq!(app.device_state.mode, InputMode::Manual, "{model:?}");
+                app.focus = app::Focus::Mute;
+                assert!(
+                    matches!(
+                        handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE),
+                        Some(DeviceAction::SetMute(true))
+                    ),
+                    "{model:?}: Mute refused while unread"
+                );
+            }
+        }
     }
 
     /// A mode switch whose re-read fails says the switch landed, so a
@@ -4237,7 +4341,7 @@ mod tests {
 
     /// An `r` that kept the settings, Mute shown ON turned OFF
     /// (`keep_read_settings_unread()`), says so in both its statuses: when
-    /// the reopened handle found the device busy, and when it didn't answer.
+    /// the device was busy, and when it didn't answer.
     /// Each fits an 80-column status bar with its hint.
     #[test]
     fn a_failed_refresh_that_kept_the_settings_names_mute_shown_off() {
