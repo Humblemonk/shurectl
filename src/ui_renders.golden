@@ -90,7 +90,7 @@ Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 62af
 Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetName(3) fc202eac6ed103ed
 Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) 0be9f1bd05c321bc
 Mvx2u Auto adv=false muted=true locked=true Info band=0 DeviceName 22f04d9ceebf7b65
-Mvx2u help d3434bbb8855829a
+Mvx2u help b3f85e7f5af205a5
 Mvx2u never read muted=false 91bce9a5006cb7c1
 Mvx2u never read muted=true b094616cd86dbf7f
 Mvx2u waiting for device de808eb7d1175bde
@@ -201,7 +201,7 @@ Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) d5d
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
 Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName b0b80c72d1995779
 Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 4cdb50f6a47d9989
-Mvx2uGen2 help e8a882d837607176
+Mvx2uGen2 help 06eb660f1091217f
 Mvx2uGen2 never read muted=false 4c87cbaeb5345c1d
 Mvx2uGen2 never read muted=true 32fc4ec699a994fb
 Mvx2uGen2 waiting for device 7f4ca9bfb7404f82
@@ -521,7 +521,7 @@ Mv6Gen2 Auto adv=true muted=true locked=true Presets band=0 PresetName(3) 9fbe1c
 Mv6Gen2 Auto adv=true muted=true locked=true Presets band=0 PresetActions(3) d8e1b5e9992089f7
 Mv6Gen2 Auto adv=true muted=true locked=true Info band=0 DeviceName 376026f9a585ad5f
 Mv6Gen2 Auto adv=true muted=true locked=true Info band=0 FactoryReset dc9c830501fe48e7
-Mv6Gen2 help 42c879577e4a8a28
+Mv6Gen2 help 5481056046771f56
 Mv6Gen2 never read muted=false 5e7f994571390570
 Mv6Gen2 never read muted=true 1f3fdcfd7d297efe
 Mv6Gen2 waiting for device f751269c75d90ba9

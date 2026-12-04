@@ -3962,8 +3962,9 @@ fn help_row(key: &str, description: &'static str) -> Line<'static> {
     ])
 }
 
-/// `firmware_key` adds the `u` row, where `u` can open the firmware notice.
-fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, area: Rect) {
+/// The help overlay's lines for `model`; `firmware_key` adds the `u` row,
+/// where `u` can open the firmware notice.
+fn help_lines(model: DeviceModel, firmware_key: bool) -> Vec<Line<'static>> {
     let heading = |text| {
         Line::from(Span::styled(
             text,
@@ -4013,12 +4014,22 @@ fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, ar
             Style::default().fg(C_DIM),
         )),
     ]);
+    lines
+}
 
+/// `firmware_key` adds the `u` row, where `u` can open the firmware notice.
+fn draw_help_overlay(f: &mut UiFrame, model: DeviceModel, firmware_key: bool, area: Rect) {
     let title = Span::styled(
         "  Help  ",
         Style::default().fg(C_ACCENT).add_modifier(Modifier::BOLD),
     );
-    draw_popup(f, area, title, "  ? or Esc to close  ", lines);
+    draw_popup(
+        f,
+        area,
+        title,
+        "  ? or Esc to close  ",
+        help_lines(model, firmware_key),
+    );
 }
 
 /// What the header's update badge, `u`, or Enter on the Info tab's Firmware
@@ -4070,17 +4081,27 @@ fn draw_popup(
     close: &'static str,
     lines: Vec<Line<'static>>,
 ) {
-    let popup_width = 58u16.min(area.width.saturating_sub(4));
+    let close = Span::styled(close, Style::default().fg(C_DIM));
+    let content_width = lines
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(2); // mirror the two-space left margin
+    let inner_width = content_width.max(title.width()).max(close.width());
+    let popup_width = u16::try_from(inner_width.saturating_add(2))
+        .unwrap_or(u16::MAX)
+        .min(area.width.saturating_sub(4));
     let popup_height = (lines.len() as u16 + 2).min(area.height.saturating_sub(1));
-    let x = (area.width.saturating_sub(popup_width)) / 2;
-    let y = (area.height.saturating_sub(popup_height)) / 2;
+    let x = area.x + area.width.saturating_sub(popup_width) / 2;
+    let y = area.y + area.height.saturating_sub(popup_height) / 2;
     let popup_area = Rect::new(x, y, popup_width, popup_height);
     f.render_widget(Clear, popup_area);
 
     let popup = Paragraph::new(lines).block(
         Block::default()
             .title(title)
-            .title_bottom(Span::styled(close, Style::default().fg(C_DIM)))
+            .title_bottom(close)
             .borders(Borders::ALL)
             .border_type(BorderType::Double)
             .border_style(Style::default().fg(C_DIM))
@@ -5583,14 +5604,20 @@ mod tests {
         for_each_screen(|label, app| {
             let (text, _) = render_text(draw, app, width, height);
             if app.help_visible {
-                // The popup is sized to its rows: its first, last and widest show.
-                for row in [
-                    "Controls",
-                    "Toggle boolean / cycle option",
-                    "Wheel: adjust",
-                    "Esc to close",
-                ] {
-                    assert!(text.contains(row), "{label}: {row:?} missing\n{text}");
+                // The popup is sized to its lines: every non-empty row shows
+                // in full, with its two-space right margin inside the border.
+                let firmware_key = crate::firmware::is_compared(app.device_model) && !app.demo_mode;
+                for line in help_lines(app.device_model, firmware_key) {
+                    let row: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+                    if !row.is_empty() {
+                        assert!(
+                            text.contains(&format!("║{row}  ")),
+                            "{label}: {row:?} clipped or missing\n{text}"
+                        );
+                    }
+                }
+                for chrome in ["  Help  ", "  ? or Esc to close  "] {
+                    assert!(text.contains(chrome), "{label}: {chrome:?} missing\n{text}");
                 }
                 return;
             }
@@ -5668,6 +5695,48 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// `draw_popup()` widens to its longest line with symmetric two-space
+    /// margins: the MV6 Gen 2's longer Flatten EQ description and long
+    /// firmware versions never clip against the right border.
+    #[test]
+    fn popups_size_to_their_widest_line() {
+        for (model, expected) in [
+            (DeviceModel::Mvx2u, "Flatten 5-band EQ (EQ tab, Manual)"),
+            (DeviceModel::Mvx2uGen2, "Flatten 5-band EQ (EQ tab, Manual)"),
+            (DeviceModel::Mv6Gen2, "Flatten 5-band EQ (EQ tab, Advanced)"),
+        ] {
+            let app = App {
+                device_model: model,
+                help_visible: true,
+                ..App::default()
+            };
+            let line = format!("║  {:<19}{expected}  ║", "f");
+            for (width, height) in [(120, 40), MIN_SIZE] {
+                let (text, _) = render_text(draw, &app, width, height);
+                assert!(
+                    text.contains(&line),
+                    "{model:?} help at {width}x{height} missing {line:?}\n{text}"
+                );
+            }
+        }
+        let newest = "10000.20000.30000.40000";
+        let mut app = App {
+            device_model: DeviceModel::Mv6Gen2,
+            firmware_notice_visible: true,
+            latest_firmware: Some(crate::firmware::newest_for_every_model(newest)),
+            ..App::default()
+        };
+        app.device_state.firmware_version = "1.0.0.1".into();
+        let line = format!("║  Update {newest} is available for this device.  ║");
+        for (width, height) in [(120, 40), MIN_SIZE] {
+            let (text, _) = render_text(draw, &app, width, height);
+            assert!(
+                text.contains(&line),
+                "firmware notice at {width}x{height} missing {line:?}\n{text}"
+            );
+        }
     }
 
     #[test]
