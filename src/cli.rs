@@ -652,6 +652,9 @@ fn write(
         let mut message = without_tui_hints(&app.status_message);
         // The screen would show the mute read back; say it instead.
         if is_mute && app.device_connected && !app.state_unread {
+            if !message.ends_with('.') {
+                message.push('.');
+            }
             message.push_str(if app.device_state.muted {
                 " Mute is ON."
             } else {
@@ -1495,6 +1498,30 @@ mod tests {
             "{err}"
         );
         assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn a_rejected_mute_after_readback_ends_the_sentence_before_mute_state() {
+        // The mute read fails so --mute toggle falls back to a full readback,
+        // then the MV7 rejects the SET (check confirms unchanged): no period
+        // from recover_from_failure(), so write() adds one before Mute is ON/OFF.
+        for (start_muted, cmd, expected_state) in
+            [(false, "micMute on", "OFF"), (true, "micMute off", "ON")]
+        {
+            let fake = FakeDevice::new(DeviceModel::Mv7);
+            fake.set_muted_on_device(start_muted);
+            fake.faults_mut(|faults| {
+                faults.refuse = 1;
+                faults.refuse_writes = 1;
+            });
+            let (result, lines, _) = run_on(&fake, &mute(MuteAction::Toggle));
+            let err = error_of(result);
+            assert_eq!(
+                err,
+                format!("Device error: The MV7 rejected \"{cmd}\". Mute is {expected_state}.")
+            );
+            assert!(lines.is_empty());
+        }
     }
 
     #[test]
