@@ -1,0 +1,27 @@
+{"scenario": "terminal-too-small-cancels-prompts", "models": ["mvx2u-gen2", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"click_on": "Info"}
+{"key": "Up"}
+{"key": "Enter"}
+{"expect": {"focus": "FactoryReset", "confirming_factory_reset": true, "no_packets": true}}
+{"resize": [79, 24]}
+{"key": "Esc"}
+{"expect": {"fits": false, "confirming_factory_reset": false}}
+{"resize": [80, 24]}
+{"expect": {"fits": true, "confirming_factory_reset": false, "status": "Factory reset cancelled.", "no_packets": true}}
+{"key": "Enter"}
+{"expect": {"confirming_factory_reset": true, "no_packets": true}}
+{"resize": [79, 24]}
+{"key": "Enter"}
+{"expect": {"fits": false, "confirming_factory_reset": false, "no_packets": true}}
+{"resize": [80, 24]}
+{"expect": {"confirming_factory_reset": false, "status": "Factory reset cancelled.", "no_packets": true}}
+{"click_on": "Presets"}
+{"key": "s"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "no_packets": true}}
+{"resize": [79, 24]}
+{"key": "Enter"}
+{"expect": {"fits": false, "confirming_preset_load": null, "no_packets": true}}
+{"resize": [80, 24]}
+{"expect": {"confirming_preset_load": null, "status": "Preset load cancelled.", "screen_not_contains": "[ Load ]", "no_packets": true}}

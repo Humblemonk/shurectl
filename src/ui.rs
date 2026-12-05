@@ -486,7 +486,7 @@ fn draw_status(f: &mut UiFrame, app: &App, area: Rect) {
             C_ACCENT,
         )
     } else if app.input_cut_short {
-        // Keys meant for what the reconnect closed are held until Esc
+        // Keys meant for what losing the device closed are held until Esc
         // (`App::input_cut_short`), so offer nothing else.
         (" [Esc] Continue", " [Esc] Continue", C_ACCENT)
     } else if app.firmware_notice_open() {

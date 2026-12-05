@@ -43,8 +43,9 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `nav-focus-ring` | all | fake | Main starts on Mode; ↑/↓ walk Mode → Mute → Gain; `j`/`k` move like ↓/↑ |
 | `help-overlay` | all | fake, demo | `?` opens and closes help, Esc closes it, and keys and clicks behind it do nothing |
 | `mouse-click-targets` | all | fake, demo | Every control's click region focuses that control and sends nothing, at sizes from 80x24 (the minimum) to 120x50 |
-| `terminal-too-small` | all | fake, demo | Below 80x24 only the size notice draws: keys, clicks and the wheel change nothing, `q` and Ctrl+Q don't quit while a name is being edited (only Ctrl+C does), and `q` quits otherwise |
+| `terminal-too-small` | all | fake, demo | Below 80x24 only the size notice draws: keys, clicks and the wheel change no setting, `q` and Ctrl+Q don't quit while a name is being edited (only Ctrl+C does), and `q` quits otherwise |
 | `terminal-too-small-cut-short` | all | fake | Below 80x24 after a failed reconnect cut a name edit short, `q`/`Q` don't quit and `Esc` leaves keys held back until the terminal fits again and `Esc` clears it |
+| `terminal-too-small-cancels-prompts` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | Below 80x24 any key, Enter included, cancels an armed Factory Reset or preset load and sends nothing; the status says so once the terminal fits |
 | `mouse-wheel-adjusts-gain` | all but MV7 | fake | The wheel over Gain steps it ±1 dB; the wheel over Mode only focuses it |
 | `mouse-click-selects-option` | all | fake | A click on the active pill of the focused Input Mode strip, or on its label, sends nothing; a click on the other pill switches to it |
 | `quit` | all | fake, demo | `q` quits without sending anything |
@@ -182,6 +183,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `refresh-failed-read-keeps-settings` | all | fake | An `r` whose reads or reopen fail on a device still connected keeps the settings, tab and focus, shows Mute OFF, says to press `r`, and refuses steps until a read works; the next mute read says "Mute read: ON", not "changed on the device"; an `r` that loses the device and can't open it again shows the "Settings not read" screen, and says why it can't open it while it retries |
 | `editing-name-unread-hint-says-esc` | all but MV7 | fake | While a preset name is being edited, a mode change whose re-read fails and a mute change after it both say "press Esc, then r", since `r` would be typed into the name; after Esc, `r` refreshes |
 | `reconnect-cut-short-mute-read-says-esc` | all | fake | After a replug whose readback fails cuts a preset rename short, the first mute read says "Mute read: ON" with "press Esc, then r", `r` stays ignored until Esc, and then refreshes |
+| `disconnect-holds-keys-for-a-closed-prompt` | all | fake | After an unplug closes the preset load box, a replug whose readback fails holds keys back, so the Enter meant for the box sends nothing instead of toggling Mute; a key pressed while unplugged works (`?` opens help) and spends the hold |
 | `readback-extra-ack-keeps-eq-band-5` | MVX2U Gen 2 | fake | After one ack too many, `r` reads EQ band 5's gain the first time: the readback drains queued input first |
 | `readback-extra-ack-keeps-serial` | MV6, MV7+ | fake | After one ack too many, `r` still reads the serial number: the readback drains queued input first |
 | `mute-poll-clears-extra-ack` | MV6, MV7+ | fake | After one ack too many, the next mute poll discards it, so a later `r` reads the serial number |

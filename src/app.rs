@@ -212,14 +212,23 @@ pub struct App {
     pub name_draft: String,
     /// The name a preset rename replaced, put back if saving the new one fails.
     pub preset_name_before: Option<String>,
-    /// A prompt or name edit a failed reconnect closed (`main.rs::mark_never_read()`):
-    /// a Factory Reset or preset load prompt, or a rename. Keys still meant
-    /// for it must not act on the Mute-only screen: Enter would toggle Mute,
-    /// unmuting a muted mic, and a `q` in a name would quit. Enter, Space or
+    /// A prompt or name edit that losing the device closed, when a reconnect's
+    /// readback fails (`main.rs::mark_never_read()`): one still open then, or
+    /// one the device closed earlier with no key since
+    /// (`prompt_closed_by_device`). Keys still meant for it must not act on
+    /// the Mute-only screen: Enter would toggle Mute, unmuting a muted mic,
+    /// and a `q` in a name would quit. Enter, Space or
     /// Esc ends it, saying nothing was sent; other typing is ignored, saying
     /// so. Any other key, a click, a wheel step or a readback that works also
     /// ends it.
     pub input_cut_short: bool,
+    /// A Factory Reset or preset load prompt closed by losing the device, not
+    /// a key: at the loss, or by a mode change seen elsewhere whose re-read
+    /// found the device gone (`main.rs::close_prompts()`). Keys aren't held back yet, as the screen
+    /// still works (`q`, `r`). The next key clears it; until then, a
+    /// reconnect whose readback fails holds keys back (`input_cut_short`).
+    /// A readback that works clears it too.
+    pub prompt_closed_by_device: bool,
     /// Mute shows OFF because nothing could read it, not because the device
     /// said so (`main.rs::mark_never_read()`, `keep_read_settings_unread()`,
     /// a mute write whose readback failed). The live poll's first answer is
@@ -288,6 +297,7 @@ impl Default for App {
             presets: [None, None, None, None],
             preset_unreadable: [false; PRESET_COUNT],
             input_cut_short: false,
+            prompt_closed_by_device: false,
             mute_unconfirmed: false,
             preset_name_before: None,
             editing_preset_name: false,
