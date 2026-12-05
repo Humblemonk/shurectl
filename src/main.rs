@@ -1213,6 +1213,7 @@ fn step(
                 // and a button release from an earlier click are not.
                 if is_mouse_input(event.kind) {
                     app.input_cut_short = false;
+                    app.prompt_closed_by_device = false;
                 }
                 let action = mouse::handle_mouse(app, event, hits)
                     .and_then(|key| handle_key(app, key, KeyModifiers::NONE));
@@ -1314,14 +1315,24 @@ fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
     }
 }
 
-/// While the too-small notice hides what a key would change, keys only quit.
-/// Ctrl+C always does. While a name is being edited nothing else does (Ctrl+Q
+/// While the too-small notice hides what a key would change, keys only quit
+/// or cancel. Ctrl+C always quits. While a name is being edited nothing else does (Ctrl+Q
 /// too would be a `q` meant for the name). While keys are held back after a
-/// failed reconnect cut a prompt or name edit short (`App::input_cut_short`),
+/// lost device cut a prompt or name edit short (`App::input_cut_short`),
 /// `q` doesn't but Ctrl+Q does, as at full size. Otherwise `q` quits too. Any
-/// key still disarms a half-clicked preset action, as it does normally.
+/// key still disarms a half-clicked preset action, as it does normally, and
+/// cancels a Factory Reset or preset load prompt, as any key but Enter does at
+/// full size: an Enter here can't confirm what the notice hides.
 fn handle_key_too_small(app: &mut App, code: KeyCode, mods: KeyModifiers) {
     app.armed_preset_action = None;
+    // As in `key_action()`: a key after a prompt closed spends it.
+    app.prompt_closed_by_device = false;
+    if std::mem::take(&mut app.confirming_factory_reset) {
+        app.set_ok("Factory reset cancelled.");
+    }
+    if app.confirming_preset_load.take().is_some() {
+        app.set_ok("Preset load cancelled.");
+    }
     app.should_quit |= if app.editing_name() {
         is_ctrl_c(code, mods)
     } else {
@@ -1344,14 +1355,16 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
     // ── Preset or device name editing mode ────────────────────────────────────
     // Handled before the quit keys so `q` can be typed in a name, and Ctrl+C
     // doesn't quit while editing.
-    // Keys still meant for a prompt or name edit a failed reconnect closed
-    // (`App::input_cut_short`): the Enter that would have confirmed or saved
-    // it must not toggle Mute instead.
+    // Keys still meant for a prompt or name edit that losing the device
+    // closed (`App::input_cut_short`): the Enter that would have confirmed or
+    // saved it must not toggle Mute instead.
+    // A key after a prompt closed: whatever it was meant for, it's spent.
+    app.prompt_closed_by_device = false;
     if app.input_cut_short {
         match code {
             KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Esc => {
                 app.input_cut_short = false;
-                app.set_ok("The reconnect closed it, so nothing was sent. Keys work again.");
+                app.set_ok("Losing the device closed it, so nothing was sent. Keys work again.");
                 return None;
             }
             KeyCode::Char(_) | KeyCode::Backspace if !mods.contains(KeyModifiers::CONTROL) => {
@@ -2585,9 +2598,10 @@ fn keep_read_settings_unread(app: &mut App) {
     app.mute_unconfirmed = true;
 }
 
-/// Status for a key typed into a prompt or name edit a failed reconnect closed.
+/// Status for a key typed into a prompt or name edit that losing the device
+/// closed.
 const INPUT_CUT_SHORT_NOTE: &str =
-    "The reconnect closed what you were typing in; keys are ignored. Press Esc.";
+    "Losing the device closed what you were doing; keys are ignored. Press Esc.";
 
 /// Longest preset name, in characters.
 const PRESET_NAME_MAX_CHARS: usize = 40;
@@ -2629,20 +2643,31 @@ fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
     // Enter meant for it would confirm a Factory Reset or save a rename. The
     // keys still meant for it are held back too (`App::input_cut_short`), or
     // that Enter would toggle Mute instead.
-    // A second call (the presence poll trying again) keeps them held back.
-    app.input_cut_short |=
-        app.editing_name() || app.confirming_factory_reset || app.confirming_preset_load.is_some();
-    app.confirming_factory_reset = false;
-    app.confirming_preset_load = None;
+    // So are those for a prompt the device closed earlier with no key since
+    // (`close_prompts()`). A second call (the presence poll trying again)
+    // keeps them held back.
+    close_prompts(app);
+    let prompt_closed = std::mem::take(&mut app.prompt_closed_by_device);
+    app.input_cut_short |= app.editing_name() || prompt_closed;
     app.armed_preset_action = None;
     app.editing_preset_name = false;
     app.editing_device_name = false;
     app.name_draft.clear();
 }
 
+/// Close a Factory Reset or preset load prompt the device closed, not a key,
+/// and remember it (`App::prompt_closed_by_device`) until the next key, so a
+/// failed readback after it holds back the Enter meant for it.
+fn close_prompts(app: &mut App) {
+    app.prompt_closed_by_device |=
+        app.confirming_factory_reset || app.confirming_preset_load.is_some();
+    app.confirming_factory_reset = false;
+    app.confirming_preset_load = None;
+}
+
 /// The status for a readback on a new connection that failed, not busy. The
 /// hint comes first so that it shows on an 80-column status bar. While keys
-/// meant for what the reconnect closed are held back, `r` is one of them
+/// meant for what losing the device closed are held back, `r` is one of them
 /// (`App::input_cut_short`), so Esc comes first.
 fn never_read_status(app: &App, e: &dyn std::fmt::Display) -> String {
     if app.input_cut_short {
@@ -2765,7 +2790,7 @@ fn mark_disconnected(app: &mut App, model: DeviceModel, hint: &str) {
 /// anything is sent (`refused_while_disconnected()`), and `s` still saves them. Every way back reads everything
 /// (`reload_state()`) before the live poll runs, so the poll never meets the
 /// unconfirmed mute without the settings unread (`poll_live()`). Pending
-/// Factory Reset and preset load confirmations are cleared too.
+/// Factory Reset and preset load confirmations close too (`close_prompts()`).
 fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
     // A new loss: the status no longer says a reopen is failing.
@@ -2775,8 +2800,7 @@ fn forget_on_loss(app: &mut App) {
     // Pending confirmations can't fire while disconnected and must not stay
     // armed across an automatic reconnect, where the status bar no longer
     // warns and the reconnected device's settings may have changed.
-    app.confirming_factory_reset = false;
-    app.confirming_preset_load = None;
+    close_prompts(app);
     // It may be being updated (the notice says to connect it to a phone): no
     // update shows now, so the notice closes, or it would reopen by itself
     // at the reconnect, and focus leaves the Firmware row.
@@ -2894,8 +2918,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         // The device's settings changed underneath, and the status bar is about
         // to announce the mode change (or mark the settings unread if the
         // re-read fails): neither confirmation should stay open.
-        app.confirming_factory_reset = false;
-        app.confirming_preset_load = None;
+        close_prompts(app);
         // A mode changed elsewhere changes which controls apply (and on the
         // MV7 resets EQ and compressor): read everything again. The status
         // then names the re-read's values, which are what the screen shows.
@@ -3019,7 +3042,7 @@ fn note_unread(app: &mut App) {
 }
 
 /// The "press r" hint while the settings are unread. While keys meant for
-/// what a reconnect closed are held back (`App::input_cut_short`), or a name
+/// what losing the device closed are held back (`App::input_cut_short`), or a name
 /// is being edited, `r` doesn't refresh (it is held back, or typed into the
 /// name), so Esc comes first, as in `never_read_status()`.
 fn unread_hint(app: &App) -> &'static str {
@@ -3058,6 +3081,7 @@ fn reload_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
     app.waiting_for_device = false;
     // The full screen is back, so typing goes to its controls again.
     app.input_cut_short = false;
+    app.prompt_closed_by_device = false;
     app.device_state.serial_number = dev.serial_number.clone();
     Ok(readback.skipped)
 }
@@ -5511,6 +5535,9 @@ mod tests {
         assert!(!app.device_connected);
         assert!(!app.confirming_factory_reset);
         assert_eq!(app.confirming_preset_load, None);
+        // Remembered for a failed readback, but keys work while it's lost.
+        assert!(app.prompt_closed_by_device);
+        assert!(!app.input_cut_short);
         // Name drafts intentionally survive disconnect so the user can commit
         // once the device reconnects.
         assert!(app.editing_device_name);
@@ -5541,6 +5568,10 @@ mod tests {
             assert_eq!(app.state_unread, refused_get.is_some());
             assert!(!app.confirming_factory_reset);
             assert_eq!(app.confirming_preset_load, None);
+            // A re-read that works shows the full screen, so nothing is left
+            // for a later failed readback to hold back; one that fails is.
+            assert_eq!(app.prompt_closed_by_device, refused_get.is_some());
+            assert!(!app.input_cut_short);
         }
     }
 
@@ -5676,7 +5707,7 @@ mod tests {
     }
 
     #[test]
-    fn too_small_terminal_keys_only_quit_and_keep_a_name_draft() {
+    fn too_small_terminal_keys_only_quit_or_cancel_and_keep_a_name_draft() {
         // `q` would be typed into the name, so it neither quits nor edits.
         let mut app = editing_preset_name("Quiet");
         app.armed_preset_action = Some((0, KeyCode::Char('d')));

@@ -1,0 +1,34 @@
+{"scenario": "disconnect-holds-keys-for-a-closed-prompt", "models": "all", "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "no_packets": true}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false, "confirming_preset_load": null}}
+{"device": "replug"}
+{"tick": 2000}
+{"device": {"refuse": 100}}
+{"tick": 2000}
+{"expect": {"status_is_error": true, "status": "Press Esc, then r to retry", "focus": "Mute", "state": {"muted": false}}}
+{"key": "Enter"}
+{"expect": {"status": "Losing the device closed it, so nothing was sent. Keys work again.", "state": {"muted": false}, "no_packets": true}}
+{"device": {"refuse": 0}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "no_packets": true}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false, "confirming_preset_load": null}}
+{"key": "?"}
+{"expect": {"help_visible": true, "status_is_error": true, "status": "disconnected"}}
+{"key": "Esc"}
+{"device": "replug"}
+{"tick": 2000}
+{"device": {"refuse": 100}}
+{"tick": 2000}
+{"expect": {"help_visible": false, "status_is_error": true, "status": "Couldn't read the settings. Press r to retry."}}

@@ -101,7 +101,8 @@ Factory Reset still needs `Enter` to confirm. Most terminals let you hold `Shift
 text while the mouse is captured.
 
 The TUI needs a terminal of at least 80×24. In a smaller one it shows the size it needs, and
-only `q`, `Q` and `Ctrl+C` work (`Ctrl+C` alone while a name is being edited).
+only `q`, `Q` and `Ctrl+C` work (`Ctrl+C` alone while a name is being edited). Any key there
+cancels a Factory Reset or preset load waiting for `Enter`.
 
 ## Presets
 
