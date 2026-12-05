@@ -9,20 +9,21 @@ Releases that need you to do something after upgrading have an **Upgrading** not
 ## 2.21.0 — 2026-12-04
 
 A bug-hunt release: a Factory Reset or preset load waiting for Enter no longer survives an
-unplug, a too-small terminal or a mode change made elsewhere, MV7+ presets load each saved
-setting, and many smaller fixes to what the screen and the command line say.
+unplug or a mode change made elsewhere, and any key cancels it in a too-small terminal; MV7+
+presets load each saved setting; and many smaller fixes to what the screen and the command
+line say.
 
 ### Fixed
 
 - A Factory Reset or preset load waiting for Enter stayed open when the device was
   unplugged, and after it reconnected the status no longer warned, so one Enter erased the
   device or loaded the preset. It also stayed open when the mode was changed elsewhere,
-  such as in MOTIV. Both now close the prompt. If the device then comes back but can't be
-  read, the Enter you meant for the prompt is ignored instead of toggling Mute. All models
-  (Factory Reset on the MVX2U Gen 2, MV6 Gen 2 and MV7+).
+  such as in MOTIV. Both now close the prompt. All models (Factory Reset on the MVX2U Gen 2,
+  MV6 Gen 2 and MV7+).
 - In a terminal smaller than 80×24, keys couldn't cancel a Factory Reset or preset load
   waiting for Enter, so an Esc pressed there was lost and the next Enter after enlarging
-  the window erased the device. Any key there now cancels it.
+  the window erased the device or loaded the preset. Any key there now cancels it. All
+  models (Factory Reset on the MVX2U Gen 2, MV6 Gen 2 and MV7+).
 - A hand-edited MV7+ preset holding only some Reverb or LED settings said it loaded but
   sent none of them, and one holding the Reverb switch or LED Behavior also wrote the other
   Reverb or LED settings from the screen. Each saved setting now loads on its own. MV7+.
@@ -37,14 +38,14 @@ setting, and many smaller fixes to what the screen and the command line say.
   name. All models but the MV7.
 - While you were typing a name, the status could say "press r to retry", though `r` goes
   into the name. It now says to press Esc first. All models.
-- Below 80×24, `q` quit while keys meant for something a reconnect had closed were still
-  being ignored, and Ctrl+Q quit while a name was being edited. Neither does now. A mouse
-  button released after a reconnect closed what you were doing no longer lets the next key
-  through either. All models.
+- Below 80×24, `q` quit while keys were being ignored after losing the device closed what
+  you were doing, and Ctrl+Q quit while a name was being edited. Neither does now. Releasing
+  a mouse button pressed before that no longer lets the next key through either. All
+  models.
 - On the MV7 Info tab, Enter and Space did nothing while connected but showed a refusal
   while disconnected or before the settings were read. They now do nothing either way. MV7.
-- The gain check could count a sound from just before it started listening. It now counts
-  only what it hears after its first half second. All models.
+- The gain check could count a sound from its first half second, such as the click of the
+  key that started it. It now counts only what it hears after that. All models.
 - The Level meter showed full scale as `+0.0` and the gain check as `0.0`. Both now show
   `0.0`, and a `+` only above full scale. All models.
 - Refusing to save over an unreadable preset from its name row said to press `d`, which
@@ -57,7 +58,7 @@ setting, and many smaller fixes to what the screen and the command line say.
 - The MV7's Live Meter and Night Mode now show as ON/OFF switches with `[Enter] toggle`, as
   every other switch does, instead of `[ ON ]` with `[Enter] cycle`. MV7.
 - On the MVX2U Gen 2, the Main tab's Summary now shows EQ (Flat or Custom) in Manual, and
-  the Info tab says which features work in Manual only. MVX2U Gen 2.
+  the Info tab says which features work only in Manual or only in Auto. MVX2U Gen 2.
 - On the MVX2U Gen 1 EQ tab, the EQ switch now lights up when focused and shows its key.
   MVX2U Gen 1.
 - Text cut off at 80×24 or in narrow windows: the MV7 EQ tab's last preset name, the MV6
@@ -66,9 +67,10 @@ setting, and many smaller fixes to what the screen and the command line say.
   fits or drops out whole.
 - On the MV7 and MV7+ LED tab, a focused value turned lime. It stays white, like other
   values.
-- From the command line, a value that can't be set, such as an out-of-range gain, was
-  refused only after waiting for another shurectl to free the device when combined with
-  `--mode toggle` or a relative step. It's now refused straight away. All models.
+- From the command line, combined with `--mode toggle` or a relative step, a value that
+  can't be set, such as an out-of-range gain, first waited for another shurectl to free the
+  device, and if it never did, failed without naming the bad value. It's now refused
+  straight away. All models.
 - On the MV7, an error from the command line ran straight into "Mute is ON." without a
   period between them. MV7.
 - `--demo` together with `--list` ignored `--demo` and listed real devices. It's now an

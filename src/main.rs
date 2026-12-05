@@ -2928,7 +2928,10 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
                 return None;
             }
             // The other values came from before the failed readback, so only
-            // the mode, which caused it, is announced.
+            // the mode, which caused it, is announced. The device is still
+            // here, so the closed prompt needs no hold-back later: that's for
+            // a prompt losing the device closed (`close_prompts()`).
+            app.prompt_closed_by_device = false;
             app.state_unread = true;
             app.settle_focus();
             app.set_err(format!(
@@ -5568,9 +5571,9 @@ mod tests {
             assert_eq!(app.state_unread, refused_get.is_some());
             assert!(!app.confirming_factory_reset);
             assert_eq!(app.confirming_preset_load, None);
-            // A re-read that works shows the full screen, so nothing is left
-            // for a later failed readback to hold back; one that fails is.
-            assert_eq!(app.prompt_closed_by_device, refused_get.is_some());
+            // The device is still connected either way, so nothing is left
+            // for a later failed readback to hold back.
+            assert!(!app.prompt_closed_by_device);
             assert!(!app.input_cut_short);
         }
     }

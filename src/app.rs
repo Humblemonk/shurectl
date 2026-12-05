@@ -222,9 +222,9 @@ pub struct App {
     /// so. Any other key, a click, a wheel step or a readback that works also
     /// ends it.
     pub input_cut_short: bool,
-    /// A Factory Reset or preset load prompt closed by the device, not a key:
-    /// the device was lost, or the live poll saw its mode change
-    /// (`main.rs::close_prompts()`). Keys aren't held back yet, as the screen
+    /// A Factory Reset or preset load prompt closed by losing the device, not
+    /// a key: at the loss, or by a mode change seen elsewhere whose re-read
+    /// found the device gone (`main.rs::close_prompts()`). Keys aren't held back yet, as the screen
     /// still works (`q`, `r`). The next key clears it; until then, a
     /// reconnect whose readback fails holds keys back (`input_cut_short`).
     /// A readback that works clears it too.
