@@ -22,7 +22,7 @@ line say.
   MV6 Gen 2 and MV7+).
 - In a terminal smaller than 80×24, keys couldn't cancel a Factory Reset or preset load
   waiting for Enter, so an Esc pressed there was lost and the next Enter after enlarging
-  the window erased the device or loaded the preset. Any key there now cancels it. All
+  the window could erase the device or load the preset. Any key there now cancels it. All
   models (Factory Reset on the MVX2U Gen 2, MV6 Gen 2 and MV7+).
 - A hand-edited MV7+ preset holding only some Reverb or LED settings said it loaded but
   sent none of them, and one holding the Reverb switch or LED Behavior also wrote the other
@@ -39,9 +39,11 @@ line say.
 - While you were typing a name, the status could say "press r to retry", though `r` goes
   into the name. It now says to press Esc first. All models.
 - Below 80×24, `q` quit while keys were being ignored after losing the device closed what
-  you were doing, and Ctrl+Q quit while a name was being edited. Neither does now. Releasing
-  a mouse button pressed before that no longer lets the next key through either. All
+  you were doing, and Ctrl+Q quit while a name was being edited. Neither does now. All
   models.
+- While keys were being ignored after losing the device closed what you were doing,
+  releasing a mouse button pressed earlier stopped ignoring them, so the next key acted.
+  Now only a click or a wheel step does. All models.
 - On the MV7 Info tab, Enter and Space did nothing while connected but showed a refusal
   while disconnected or before the settings were read. They now do nothing either way. MV7.
 - The gain check could count a sound from its first half second, such as the click of the
