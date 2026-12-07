@@ -13,7 +13,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::app::{App, DeviceAction, Focus};
-use crate::device::{Exclusive, ShureDevice};
+use crate::device::{Exclusive, ReadbackFailed, ShureDevice};
 use crate::presets::{self, PresetSlot};
 use crate::protocol::{DeviceState, InputMode};
 
@@ -337,7 +337,7 @@ fn write_settings(
     if let Some(dev) = device.as_ref()
         && app.state_unread
     {
-        crate::reload_state(app, dev)
+        read_state(app, dev)
             .context("Could not read device state")
             .map_err(|e| progress.fail(&[], e))?;
     }
@@ -412,7 +412,7 @@ fn write_settings(
             // Until the re-read shows it, a mute sent before the switch is
             // unchecked after it.
             progress.mute_unchecked = mute_to.is_some();
-            crate::reload_state(app, dev)
+            read_state(app, dev)
                 .with_context(|| crate::mode_switched_note(mode))
                 .map_err(|e| progress.fail(&["--mode"], e))?;
             progress.mute_unchecked = false;
@@ -603,6 +603,27 @@ fn open(selector: Option<&str>) -> Result<ShureDevice> {
     .context("Could not open device")
 }
 
+/// `reload_state()`, and where it is the first read on this connection
+/// (`ShureDevice::has_been_read()`), a failure the device answered names the
+/// firmware it read and says to update it: shurectl supports only the latest
+/// firmware. A later one doesn't, as the firmware has read fine since.
+fn read_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
+    let first = !dev.has_been_read();
+    crate::reload_state(app, dev).map_err(|e| match e.downcast_ref::<ReadbackFailed>() {
+        Some(failed) if first => {
+            let on_firmware = failed
+                .firmware()
+                .map(|version| format!(", on firmware {version}"))
+                .unwrap_or_default();
+            anyhow!(
+                "{failed}{on_firmware}. If the MOTIV app offers a firmware update, install it, \
+                 then try again"
+            )
+        }
+        Some(_) | None => e,
+    })
+}
+
 /// The mute state, from one read of it alone. When that gets no usable answer
 /// (an MV7 slower than the read's 200 ms, unconfirmed), the full readback
 /// answers instead, so a toggle never starts from a guess.
@@ -613,7 +634,7 @@ fn read_muted(app: &mut App, dev: &ShureDevice) -> Result<bool> {
             Ok(muted)
         }
         None => {
-            crate::reload_state(app, dev).context("Could not read device state")?;
+            read_state(app, dev).context("Could not read device state")?;
             Ok(app.device_state.muted)
         }
     }
@@ -1521,6 +1542,40 @@ mod tests {
                 format!("Device error: The MV7 rejected \"{cmd}\". Mute is {expected_state}.")
             );
             assert!(lines.is_empty());
+        }
+    }
+
+    /// A first readback the device answered but not usably names the firmware
+    /// it read and says to update it (#224: an MV6 Gen 2 whose Target Level
+    /// went unanswered, with nothing else to say which firmware it had).
+    #[test]
+    fn a_failed_first_readback_names_the_firmware_and_says_to_update_it() {
+        let fake = FakeDevice::new(DeviceModel::Mv6Gen2);
+        fake.faults_mut(|faults| {
+            faults.refused_get = Some("AUTO_GAIN".into());
+            faults.firmware_version = Some("1.0.0.5".into());
+        });
+        let mode = Request {
+            mode: Some(ModeChoice::Auto),
+            ..Request::default()
+        };
+        let json = Request {
+            json: true,
+            ..Request::default()
+        };
+        for request in [mode, json] {
+            let (result, _, packets) = run_on(&fake, &request);
+            let err = error_of(result);
+            assert!(err.starts_with("Could not read device state: "), "{err}");
+            assert!(err.contains("Target Level"), "{err}");
+            assert!(
+                err.ends_with(
+                    ", on firmware 1.0.0.5. If the MOTIV app offers a firmware update, \
+                     install it, then try again"
+                ),
+                "{err}"
+            );
+            assert_eq!(writes(&packets), 0, "{request:?}");
         }
     }
 

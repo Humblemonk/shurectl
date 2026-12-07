@@ -2633,6 +2633,10 @@ fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
     app.device_connected = !is_disconnect(e);
     app.state_unread = true;
     app.settings_never_read = true;
+    app.never_read_firmware = e
+        .downcast_ref::<device::ReadbackFailed>()
+        .and_then(device::ReadbackFailed::firmware)
+        .map(str::to_owned);
     app.waiting_for_device = is_busy(e);
     app.active_tab = app::Tab::Main;
     app.focus = app::Focus::Mute;

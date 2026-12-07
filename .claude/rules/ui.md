@@ -49,7 +49,9 @@ wraps; don't break lines by hand.
 
 **Never read.** When the first readback on a connection fails (at startup, a reconnect
 after a replug, or an `r` that found the device gone; `App::settings_never_read`), the
-content area shows a notice instead of the settings (`draw_never_read()`), the other tabs
+content area shows a notice instead of the settings (`draw_never_read()`), with the firmware
+version the failed readback read (`App::never_read_firmware`) and the advice to update it,
+since shurectl supports only the latest firmware and the Info tab is locked; the other tabs
 lock, and no default or pre-unplug value is drawn as the mic's; Mute shows OFF until the
 live poll reads it. If nothing could be sent (`App::shows_no_controls()`), no control shows
 at all, Mute included, since a mute press that fails leaves the mic live: another shurectl

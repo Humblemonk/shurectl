@@ -183,6 +183,9 @@ pub struct App {
     /// (`ui.rs::draw_never_read()`), with Mute only where it can be sent
     /// (not when `shows_no_controls()`), and the other tabs are locked.
     pub settings_never_read: bool,
+    /// The firmware version the failed first readback read, if it did, for the
+    /// never-read notice: the Info tab that shows it is locked then.
+    pub never_read_firmware: Option<String>,
     /// The first readback found another shurectl holding the device: no
     /// control shows (not even Mute, which couldn't be sent either), and the
     /// live poll reads the settings the moment the device is free.
@@ -289,6 +292,7 @@ impl Default for App {
             device_connected: true,
             state_unread: false,
             settings_never_read: false,
+            never_read_firmware: None,
             waiting_for_device: false,
             unread_gets: Vec::new(),
             help_visible: false,
