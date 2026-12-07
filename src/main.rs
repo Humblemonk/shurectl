@@ -2633,8 +2633,9 @@ fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
     app.device_connected = !is_disconnect(e);
     app.state_unread = true;
     app.settings_never_read = true;
-    app.never_read_firmware = e
-        .downcast_ref::<device::ReadbackFailed>()
+    let answered = e.downcast_ref::<device::ReadbackFailed>();
+    app.never_read_answered = answered.is_some();
+    app.never_read_firmware = answered
         .and_then(device::ReadbackFailed::firmware)
         .map(str::to_owned);
     app.waiting_for_device = is_busy(e);
@@ -3085,6 +3086,8 @@ fn reload_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
     app.unread_gets = readback.skipped_gets;
     app.state_unread = false;
     app.settings_never_read = false;
+    app.never_read_answered = false;
+    app.never_read_firmware = None;
     app.waiting_for_device = false;
     // The full screen is back, so typing goes to its controls again.
     app.input_cut_short = false;

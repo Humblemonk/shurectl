@@ -2152,24 +2152,43 @@ impl Readback {
 pub struct ReadbackFailed {
     reason: String,
     firmware: Option<String>,
+    /// Name the firmware and say to update it ([`Self::advise_update()`]).
+    advise_update: bool,
 }
 
 impl ReadbackFailed {
     fn new(reason: String, state: &DeviceState) -> Self {
         let version = state.firmware_version.trim();
         let firmware = (!version.is_empty() && version != "Unknown").then(|| version.to_string());
-        Self { reason, firmware }
+        Self {
+            reason,
+            firmware,
+            advise_update: false,
+        }
     }
 
     /// The firmware version the failed readback read, if it did.
     pub fn firmware(&self) -> Option<&str> {
         self.firmware.as_deref()
     }
+
+    /// For a connection's first read: the message goes on to name the
+    /// firmware, when read, and to say to update it.
+    pub fn advise_update(&mut self) {
+        self.advise_update = true;
+    }
 }
 
 impl std::fmt::Display for ReadbackFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.reason)
+        f.write_str(&self.reason)?;
+        if !self.advise_update {
+            return Ok(());
+        }
+        if let Some(version) = &self.firmware {
+            write!(f, ", on firmware {version}")?;
+        }
+        f.write_str(". If the MOTIV app offers a firmware update, install it, then try again")
     }
 }
 
@@ -2414,8 +2433,21 @@ mod tests {
                 firmware_version: version.into(),
                 ..DeviceState::default()
             };
-            let failed = ReadbackFailed::new("reason".into(), &state);
+            let mut failed = ReadbackFailed::new("reason".into(), &state);
             assert_eq!(failed.firmware(), named, "{version:?}");
+            // Only a first read's failure goes on to the advice.
+            assert_eq!(failed.to_string(), "reason");
+            failed.advise_update();
+            let on_firmware = named
+                .map(|v| format!(", on firmware {v}"))
+                .unwrap_or_default();
+            assert_eq!(
+                failed.to_string(),
+                format!(
+                    "reason{on_firmware}. If the MOTIV app offers a firmware update, install \
+                     it, then try again"
+                )
+            );
         }
     }
 

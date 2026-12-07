@@ -149,9 +149,10 @@ device" above. With two identical devices that report no USB serial number, rest
 shurectl with `--device`.
 
 **"Couldn't read a setting" in the status bar** — the device didn't answer a query, or
-answered with a setting shurectl doesn't know, often after a firmware update. shurectl
-sends no changes except mute until a full read succeeds; press `r` to retry. If it keeps happening,
-please open an issue with the message and your firmware version.
+answered with a setting shurectl doesn't know. shurectl sends no changes except mute until
+a full read succeeds; press `r` to retry. shurectl supports only the latest firmware, so if
+it keeps happening, install any firmware update the MOTIV app offers. If that doesn't help,
+please open an issue with the message and the firmware version shurectl shows.
 
 **No gain slider in Auto Level mode** — This is correct hardware behaviour; the device
 sets its own gain in Auto Level mode, so the slider is hidden. Switch to Manual mode first.

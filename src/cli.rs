@@ -609,18 +609,11 @@ fn open(selector: Option<&str>) -> Result<ShureDevice> {
 /// firmware. A later one doesn't, as the firmware has read fine since.
 fn read_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
     let first = !dev.has_been_read();
-    crate::reload_state(app, dev).map_err(|e| match e.downcast_ref::<ReadbackFailed>() {
-        Some(failed) if first => {
-            let on_firmware = failed
-                .firmware()
-                .map(|version| format!(", on firmware {version}"))
-                .unwrap_or_default();
-            anyhow!(
-                "{failed}{on_firmware}. If the MOTIV app offers a firmware update, install it, \
-                 then try again"
-            )
+    crate::reload_state(app, dev).map_err(|mut e| {
+        if first && let Some(failed) = e.downcast_mut::<ReadbackFailed>() {
+            failed.advise_update();
         }
-        Some(_) | None => e,
+        e
     })
 }
 

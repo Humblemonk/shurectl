@@ -8,7 +8,7 @@ Releases that need you to do something after upgrading have an **Upgrading** not
 
 ## 2.21.1 — 2026-12-07
 
-When shurectl can't read your device's settings when it connects, it now tells you which
+If shurectl can't read your device's settings when it connects, it now tells you which
 firmware the device is on and suggests updating it.
 
 ### Changed
