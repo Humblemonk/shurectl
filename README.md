@@ -21,7 +21,9 @@ Which controls each model has is listed under [Device support](#device-support).
 
 ## Install
 
-Before using shurectl, update your device's firmware with Shure's MOTIV mobile app.
+> [!IMPORTANT]
+> **Before using shurectl, update your device's firmware with Shure's MOTIV mobile app.**
+> shurectl supports only the latest firmware Shure ships.
 
 **Arch Linux (AUR)** — includes the udev rules; replug the device after installing.
 
