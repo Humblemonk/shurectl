@@ -389,6 +389,8 @@ pub struct ShureDevice {
     lock: Arc<DeviceLock>,
     /// How long `exclusive()` and `exclusive_for_labels()` wait for it.
     lock_waits: (Duration, Duration),
+    /// A full readback has worked on this handle ([`Self::has_been_read()`]).
+    read_once: AtomicBool,
 }
 
 /// A device's lock, owned jointly by the device and its guards, so a guard
@@ -540,6 +542,7 @@ impl ShureDevice {
             product,
             lock,
             lock_waits,
+            read_once: AtomicBool::new(false),
         }
     }
 
@@ -1085,6 +1088,19 @@ impl ShureDevice {
 
     /// Fetch the complete device state by querying every feature for this model.
     pub fn get_state(&self) -> Result<Readback> {
+        let readback = self.read_full_state()?;
+        self.read_once.store(true, Ordering::Relaxed);
+        Ok(readback)
+    }
+
+    /// Whether a full readback has worked on this handle. A reconnect opens a
+    /// new one ([`Self::reopen()`]), so a failure before this is the first
+    /// read on its connection: the firmware may be what it can't read.
+    pub fn has_been_read(&self) -> bool {
+        self.read_once.load(Ordering::Relaxed)
+    }
+
+    fn read_full_state(&self) -> Result<Readback> {
         // One exchange from the drain to the last GET, so no other shurectl's
         // replies come in between.
         let _exclusive = self.exclusive()?;
@@ -1119,11 +1135,12 @@ impl ShureDevice {
             }
         }
         if !self.usable_gain(readback.state.gain_tenths) {
-            return Err(anyhow!(
+            let reason = format!(
                 "Couldn't read a setting: the gain read back, {} dB, is above the {} dB maximum",
                 f32::from(readback.state.gain_tenths) / 10.0,
                 f32::from(self.model.max_gain_tenths()) / 10.0
-            ));
+            );
+            return Err(ReadbackFailed::new(reason, &readback.state).into());
         }
         readback.finish()
     }
@@ -2114,16 +2131,68 @@ impl Readback {
         if self.applied == 0 {
             return Err(anyhow!("No response from the device to any state query"));
         }
-        match self.missing.as_slice() {
-            [] => Ok(self),
-            [only] => Err(anyhow!("Couldn't read a setting: {only}")),
-            [first, ..] => Err(anyhow!(
+        let reason = match self.missing.as_slice() {
+            [] => return Ok(self),
+            [only] => format!("Couldn't read a setting: {only}"),
+            [first, ..] => format!(
                 "Couldn't read {} settings, first: {first}",
                 self.missing.len()
-            )),
-        }
+            ),
+        };
+        Err(ReadbackFailed::new(reason, &self.state).into())
     }
 }
+
+/// A full readback the device answered but not usably: why (its `Display`),
+/// and the firmware version it read, if it did. shurectl supports only the
+/// latest firmware, so where a connection's first read fails
+/// ([`ShureDevice::has_been_read()`]), the CLI and the never-read screen name
+/// the version and say to update it; the rest of the failed readback is lost.
+#[derive(Debug)]
+pub struct ReadbackFailed {
+    reason: String,
+    firmware: Option<String>,
+    /// Name the firmware and say to update it ([`Self::advise_update()`]).
+    advise_update: bool,
+}
+
+impl ReadbackFailed {
+    fn new(reason: String, state: &DeviceState) -> Self {
+        let version = state.firmware_version.trim();
+        let firmware = (!version.is_empty() && version != "Unknown").then(|| version.to_string());
+        Self {
+            reason,
+            firmware,
+            advise_update: false,
+        }
+    }
+
+    /// The firmware version the failed readback read, if it did.
+    pub fn firmware(&self) -> Option<&str> {
+        self.firmware.as_deref()
+    }
+
+    /// For a connection's first read: the message goes on to name the
+    /// firmware, when read, and to say to update it.
+    pub fn advise_update(&mut self) {
+        self.advise_update = true;
+    }
+}
+
+impl std::fmt::Display for ReadbackFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)?;
+        if !self.advise_update {
+            return Ok(());
+        }
+        if let Some(version) = &self.firmware {
+            write!(f, ", on firmware {version}")?;
+        }
+        f.write_str(". If the MOTIV app offers a firmware update, install it, then try again")
+    }
+}
+
+impl std::error::Error for ReadbackFailed {}
 
 /// Information about a detected Shure device, returned by [`list_devices`].
 pub struct DeviceInfo {
@@ -2325,6 +2394,61 @@ mod tests {
             .expect("only an optional query unanswered");
         assert_eq!(readback.state.gain_tenths, 240);
         assert_eq!(readback.skipped.len(), 1);
+    }
+
+    /// A failed readback keeps the firmware version it read (#224: an MV6
+    /// Gen 2 whose Target Level went unanswered), and the handle counts as
+    /// read only once a readback works.
+    #[test]
+    fn failed_readback_keeps_the_firmware_it_read() {
+        use crate::fake_hid::FakeDevice;
+        let fake = FakeDevice::new(DeviceModel::Mv6Gen2);
+        fake.faults_mut(|faults| {
+            faults.refused_get = Some("AUTO_GAIN".into());
+            faults.firmware_version = Some("1.0.0.5".into());
+        });
+        let dev = fake.open();
+        let err = dev.get_state().err().expect("Target Level unanswered");
+        let failed = err
+            .downcast_ref::<ReadbackFailed>()
+            .expect("ReadbackFailed");
+        assert_eq!(failed.firmware(), Some("1.0.0.5"));
+        assert!(failed.to_string().contains("Target Level"), "{failed}");
+        assert!(!dev.has_been_read());
+        fake.faults_mut(|faults| faults.refused_get = None);
+        dev.get_state().expect("readback");
+        assert!(dev.has_been_read());
+    }
+
+    /// An unread or blank version isn't named.
+    #[test]
+    fn readback_failure_names_only_a_firmware_version_it_read() {
+        for (version, named) in [
+            ("Unknown", None),
+            ("", None),
+            ("  ", None),
+            ("1.1.0.21", Some("1.1.0.21")),
+        ] {
+            let state = DeviceState {
+                firmware_version: version.into(),
+                ..DeviceState::default()
+            };
+            let mut failed = ReadbackFailed::new("reason".into(), &state);
+            assert_eq!(failed.firmware(), named, "{version:?}");
+            // Only a first read's failure goes on to the advice.
+            assert_eq!(failed.to_string(), "reason");
+            failed.advise_update();
+            let on_firmware = named
+                .map(|v| format!(", on firmware {v}"))
+                .unwrap_or_default();
+            assert_eq!(
+                failed.to_string(),
+                format!(
+                    "reason{on_firmware}. If the MOTIV app offers a firmware update, install \
+                     it, then try again"
+                )
+            );
+        }
     }
 
     /// A lock file at `path` for the lock tests: each handle stands in for one

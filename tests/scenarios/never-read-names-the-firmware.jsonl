@@ -1,0 +1,29 @@
+{"scenario": "never-read-names-the-firmware", "models": ["mv6-gen2"], "modes": ["fake"]}
+{"device": {"firmware": "1.0.0.5"}}
+{"device": "unplug"}
+{"tick": 2000}
+{"expect": {"connected": false}}
+{"device": "replug"}
+{"tick": 2000}
+{"device": {"refused_get": "AUTO_GAIN"}}
+{"tick": 2000}
+{"expect": {"connected": true, "status_is_error": true, "status": "Couldn't read the settings. Press r to retry.", "screen_contains": ["Settings not read from the device yet", "update its firmware in the MOTIV app", "Firmware: 1.0.0.5"], "screen_not_contains": "If the MOTIV app offers"}}
+{"resize": [80, 24]}
+{"expect": {"fits": true, "screen_contains": ["update its firmware in the MOTIV app", "Firmware: 1.0.0.5"]}}
+{"resize": [120, 40]}
+{"device": {"refused_get": null}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false, "screen_not_contains": "Settings not read from the device yet"}}
+{"device": {"refused_get": "AUTO_GAIN"}}
+{"key": "r"}
+{"expect": {"connected": true, "status_is_error": true, "status": "Target Level", "screen_not_contains": ["Settings not read from the device yet", "on firmware", "MOTIV app"]}}
+{"device": {"refused_get": null}}
+{"key": "r"}
+{"expect": {"status": "State refreshed", "status_is_error": false}}
+{"device": "unplug"}
+{"tick": 2000}
+{"device": "replug"}
+{"tick": 2000}
+{"device": {"refuse": 100}}
+{"tick": 2000}
+{"expect": {"connected": true, "status_is_error": true, "status": "No response from the device", "screen_contains": "Settings not read from the device yet", "screen_not_contains": ["MOTIV app", "Firmware: 1.0.0.5"]}}

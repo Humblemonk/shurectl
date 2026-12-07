@@ -49,10 +49,13 @@ wraps; don't break lines by hand.
 
 **Never read.** When the first readback on a connection fails (at startup, a reconnect
 after a replug, or an `r` that found the device gone; `App::settings_never_read`), the
-content area shows a notice instead of the settings (`draw_never_read()`), the other tabs
-lock, and no default or pre-unplug value is drawn as the mic's; Mute shows OFF until the
-live poll reads it. If nothing could be sent (`App::shows_no_controls()`), no control shows
-at all, Mute included, since a mute press that fails leaves the mic live: another shurectl
+content area shows a notice instead of the settings (`draw_never_read()`), and when the
+device answered, just not usably (`App::never_read_answered`), the advice to update its
+firmware and the version read (`App::never_read_firmware`), since shurectl supports only
+the latest firmware and the Info tab is locked; the other tabs lock, and no default or
+pre-unplug value is drawn as the mic's; Mute shows OFF until the live poll reads it.
+If nothing could be sent (`App::shows_no_controls()`), no control shows at all, Mute
+included, since a mute press that fails leaves the mic live: another shurectl
 holds the device (`App::waiting_for_device`; the live poll reads everything once it is free,
 and `r` tries for a second), or the device isn't connected (one plugged back in that can't be
 opened, or an `r` that lost it; the presence poll keeps trying). Any new path onto this screen

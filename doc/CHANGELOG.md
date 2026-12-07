@@ -6,6 +6,20 @@ have, run `shurectl -V` or open the Info tab.
 
 Releases that need you to do something after upgrading have an **Upgrading** note.
 
+## 2.21.1 — 2026-12-07
+
+If shurectl can't read your device's settings when it connects, it now tells you which
+firmware the device is on and suggests updating it.
+
+### Changed
+
+- When shurectl couldn't read some settings on connecting, nothing showed the firmware
+  version: the Info tab that shows it stayed locked. Now the "Settings not read from the
+  device yet" screen shows it and says to update the firmware in the MOTIV app if `r`
+  doesn't help. The command line's message names the version and says to install any
+  firmware update the MOTIV app offers, then try again. A read that fails later, after
+  one worked, says nothing about firmware. All models.
+
 ## 2.21.0 — 2026-12-04
 
 A bug-hunt release: a Factory Reset or preset load waiting for Enter no longer survives an

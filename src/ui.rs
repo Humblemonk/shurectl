@@ -2643,7 +2643,7 @@ fn draw_never_read(f: &mut UiFrame, app: &App, area: Rect) {
     let [mute, _] =
         Layout::horizontal([Constraint::Length(34), Constraint::Fill(1)]).areas(mute_row);
     draw_mute_block(f, app, mute);
-    let lines = vec![
+    let mut lines = vec![
         Line::from(""),
         heading("Settings not read from the device yet"),
         Line::from(""),
@@ -2652,6 +2652,21 @@ fn draw_never_read(f: &mut UiFrame, app: &App, area: Rect) {
         Line::from(""),
         dim("Press r to read the device again."),
     ];
+    // shurectl supports only the latest firmware, and the Info tab that shows
+    // the version is locked here. Not when nothing answered, as the CLI
+    // doesn't advise it then either.
+    if app.never_read_answered {
+        lines.push(dim(
+            "If that doesn't help, update its firmware in the MOTIV app.",
+        ));
+    }
+    if let Some(version) = &app.never_read_firmware {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled("Firmware: ", Style::default().fg(C_DIM)),
+            Span::styled(version.as_str(), Style::default().fg(C_TEXT)),
+        ]));
+    }
     render_notice(f, notice, lines);
 }
 
@@ -4979,6 +4994,9 @@ mod tests {
                 let mut never_read = App {
                     device_model: model,
                     settings_never_read: true,
+                    // Advice and version only when the device answered.
+                    never_read_answered: muted,
+                    never_read_firmware: muted.then(|| "1.1.0.21".to_string()),
                     state_unread: true,
                     focus: Focus::Mute,
                     ..App::default()
