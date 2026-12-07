@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -114,6 +114,7 @@ fn fetch() -> Result<LatestFirmware> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .user_agent(concat!("shurectl/", env!("CARGO_PKG_VERSION")))
+        .tls_config(tls_config())
         .build()
         .into();
     let response = agent
@@ -122,6 +123,17 @@ fn fetch() -> Result<LatestFirmware> {
         .content_type("application/json")
         .send(request_body().to_string())?;
     parse_response(&read_capped(response.into_body().into_reader())?)
+}
+
+/// TLS through ring. ureq has no crypto provider of its own here (see
+/// Cargo.toml) and panics when it connects without one. rustls 0.23.48
+/// deprecated ring for lacking post-quantum key exchange; this one request for
+/// public version numbers doesn't need it.
+#[allow(deprecated)]
+fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build()
 }
 
 /// Read a decompressed reply, refusing one longer than `MAX_REPLY_BYTES`
@@ -246,6 +258,12 @@ mod tests {
     /// A reply in the archive's shape, with the page count it reports.
     fn reply(results: Value, total_pages: u64) -> String {
         json!({"meta": {"page": {"total_pages": total_pages}}, "results": results}).to_string()
+    }
+
+    #[test]
+    fn tls_has_a_crypto_provider() {
+        // Without one, ureq panics on the firmware thread when it connects.
+        assert!(tls_config().unversioned_rustls_crypto_provider().is_some());
     }
 
     #[test]

@@ -41,8 +41,13 @@ toml = "1"
 dirs-next = "2.0"
 serde_json = "1"
 # Firmware archive lookup for the Info tab (firmware.rs). rustls, so no OpenSSL;
-# gzip shrinks the reply from ~3.4 KB to ~0.5 KB.
-ureq = { version = "3.4", default-features = false, features = ["rustls", "gzip"] }
+# gzip shrinks the reply from ~3.4 KB to ~0.5 KB. ureq's `rustls` feature uses
+# aws-lc-rs since 3.6, which links a system AWS-LC when it finds one (the link
+# failed on CachyOS on 2026-12-07: -lcrypto found OpenSSL's) or else builds it
+# from C source. ring does neither; firmware.rs hands it to the agent.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+# Same version line as ureq's rustls, or the provider type won't match.
+rustls = { version = "0.23.48", default-features = false, features = ["ring"] }
 
 [target.'cfg(unix)'.dependencies]
 # libc is used solely for the stderr suppressor in meter.rs (dup/dup2).
