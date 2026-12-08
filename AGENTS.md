@@ -294,6 +294,6 @@ rather than promoting a lower one.
   - `high`: where a P0 could come from: packet bytes, addresses or MV7 commands in
     `protocol.rs` or `src/protocol/mv7_text.rs`, reply routing or a `getters` slice, the
     mute, gain, level or 48V write paths, the Gain Lock order in `apply_binary_preset()`,
-    `recover_from_failure()`. Also a release, over every commit since the last one: its
-    `vX.Y.Z` tag or, where the tag is missing, the last commit whose subject starts
-    `Release x.y.z:` (`git log --grep='^Release '`).
+    `recover_from_failure()`. Also a release, over every commit since its last `vX.Y.Z` tag
+    (or, where the tag is missing, the last `Release x.y.z:` commit: `git log --grep='^Release '`).
+- Before a release, run the `qa` skill over all six models; record each bug as a scenario.
