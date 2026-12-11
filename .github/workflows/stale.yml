@@ -1,0 +1,35 @@
+# Warns, then closes, issues waiting on the reporter that have had no activity.
+# https://github.com/actions/stale
+name: Close stale issues
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: '22 12 * * *'
+  workflow_dispatch:
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-issue-labels: 'needs-info'
+          days-before-issue-stale: 30
+          days-before-issue-close: 14
+          stale-issue-label: 'stale'
+          stale-issue-message: >
+            This issue has had no activity for 30 days and will close in 14 days
+            unless someone comments. Reply with the details asked for above to keep it open.
+          close-issue-message: >
+            Closed for inactivity. Comment if it still happens and it will be reopened.
+          close-issue-reason: 'not_planned'
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          debug-only: true
