@@ -4,6 +4,8 @@
 {"key": "Enter"}
 {"key": "Enter"}
 {"expect": {"status": "Mic Preset → Speech", "set": {"feature": "MIC_PRESET", "value": "00"}}}
+{"tick": 1000}
+{"expect": {"state": {"mode": "Auto", "denoiser_enabled": true, "popper_stopper_enabled": true}, "status": "Mic Preset → Speech"}}
 {"key": "Enter"}
 {"expect": {"status": "Mic Preset → Singing", "set": {"feature": "MIC_PRESET", "value": "01"}}}
 {"key": "Enter"}
@@ -11,3 +13,5 @@
 {"key": "Left"}
 {"key": "Right"}
 {"expect": {"no_packets": true, "status": "Mic Preset → Instrument"}}
+{"key": "r"}
+{"expect": {"state": {"mode": "Manual", "denoiser_enabled": false, "popper_stopper_enabled": false}, "screen_contains": "Instrument"}}

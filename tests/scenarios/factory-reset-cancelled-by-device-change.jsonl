@@ -1,0 +1,13 @@
+{"scenario": "factory-reset-cancelled-by-device-change", "models": ["mv7plus", "mv6-gen2", "mvx2u-gen2"], "modes": ["fake"]}
+{"key": "BackTab", "mods": "shift"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"focus": "FactoryReset", "confirming_factory_reset": true, "status_is_error": true, "no_packets": true}}
+{"device": {"muted": true}}
+{"tick": 1000}
+{"expect": {"confirming_factory_reset": false, "status": "Mute → ON (changed on the device). Factory reset cancelled.", "status_is_error": false, "screen_not_contains": "Press Enter to confirm"}}
+{"key": "Enter"}
+{"expect": {"confirming_factory_reset": true, "status_is_error": true, "no_packets": true}}
+{"device": {"mode": "Auto"}}
+{"tick": 1000}
+{"expect": {"confirming_factory_reset": false, "status": "Mode → Auto Level (changed on the device). Factory reset cancelled.", "status_is_error": false, "screen_not_contains": "Press Enter to confirm"}}

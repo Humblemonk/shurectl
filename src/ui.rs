@@ -4293,8 +4293,12 @@ fn load_changes(
             percent(target.monitor_mix),
             C_TEXT,
         );
-    } else if current.monitor_mix != target.monitor_mix {
+    } else if model.monitor_mix_as_stored(current.monitor_mix)
+        != model.monitor_mix_as_stored(target.monitor_mix)
+    {
         // A balance, as the Main tab's Mic ◄─NN%─► Playback gauge shows it.
+        // Compared as stored, as the MV7's load does (`setting_changes()`):
+        // its 1% and 2% are 0%, so loading one over another changes nothing.
         add(
             "Monitor Mix",
             percent(current.monitor_mix),
@@ -5220,6 +5224,26 @@ mod tests {
                 "Mic Level      : 50% → 30%",
             ]
         );
+    }
+
+    #[test]
+    fn load_changes_compare_the_mv7_balance_as_stored() {
+        let at = |monitor_mix| DeviceState {
+            mode: InputMode::Manual,
+            monitor_mix,
+            ..DeviceState::default()
+        };
+        // The MV7 stores 1% and 2% as 0%: loading one over another changes
+        // nothing, either way round (#231).
+        for (from, to) in [(0, 1), (0, 2), (1, 0), (2, 1)] {
+            let rows = change_rows(&load_changes(&at(from), &at(to), DeviceModel::Mv7, true));
+            assert!(rows.is_empty(), "{from}% → {to}%: {rows:?}");
+        }
+        let rows = change_rows(&load_changes(&at(0), &at(3), DeviceModel::Mv7, true));
+        assert_eq!(rows, ["Monitor Mix    : 0% → 3% (Mic ◄► Playback)"]);
+        // The MVX2U Gen 1's balance stores every percent.
+        let rows = change_rows(&load_changes(&at(0), &at(1), DeviceModel::Mvx2u, true));
+        assert_eq!(rows, ["Monitor Mix    : 0% → 1% (Mic ◄► Playback)"]);
     }
 
     #[test]

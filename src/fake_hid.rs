@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 use crate::device::{Disconnected, HidTransport, ShureDevice};
 use crate::protocol::fake_wire::{self, Framing, Key, Parsed, Request};
 use crate::protocol::{
-    self, CompressorPreset, DeviceModel, DeviceState, HpfFrequency, InputMode, PACKET_SIZE,
-    apply_reply, mv7_text,
+    self, CompressorPreset, DeviceModel, DeviceState, HpfFrequency, InputMode, MicPreset,
+    PACKET_SIZE, apply_reply, mv7_text,
 };
 
 /// An address no setting uses, for replies to a refused GET.
@@ -771,6 +771,7 @@ impl FakeState {
                     let applied = !self.gain_locked_write(*key);
                     if applied {
                         self.store.insert(*key, value.clone());
+                        self.apply_mic_preset(*key, value);
                     }
                     if let Some(Packet {
                         kind: PacketKind::Set { applied: flag, .. },
@@ -787,6 +788,34 @@ impl FakeState {
                 );
             }
         }
+    }
+
+    /// Selecting a Mic Preset sets its mode, Denoiser and Popper Stopper on
+    /// the mic too, as `MicPreset` describes (its doc names the evidence), so
+    /// a read after it finds them as the TUI shows them (#232). The preset is
+    /// found by its SET's value, so no byte is repeated here.
+    fn apply_mic_preset(&mut self, key: Key, value: &[u8]) {
+        let Some(preset_select) = self.feature(key).filter(|f| f.name == "MIC_PRESET") else {
+            return;
+        };
+        let Some(selected) = MicPreset::ALL
+            .into_iter()
+            .map(|preset| {
+                let mut state = DeviceState::default();
+                preset.apply_to(&mut state);
+                state
+            })
+            .find(|state| (preset_select.value)(state) == value)
+        else {
+            return;
+        };
+        let changes: Vec<(Key, Vec<u8>)> = self
+            .features
+            .iter()
+            .filter(|f| ["MODE", "DENOISER", "POPPER_STOPPER"].contains(&f.name.as_str()))
+            .map(|f| (f.key, (f.value)(&selected)))
+            .collect();
+        self.store.extend(changes);
     }
 
     /// A gain-locked device ignores gain writes (tested on the MV6, MV6 Gen 2
@@ -1598,6 +1627,20 @@ mod tests {
         device.set_mv6_gain_lock(false).expect("unlock");
         device.set_gain(300).expect("gain");
         assert_eq!(device.get_state().expect("readback").state.gain_tenths, 300);
+    }
+
+    #[test]
+    fn a_mic_preset_sets_its_mode_denoiser_and_popper_stopper() {
+        let fake = FakeDevice::new(DeviceModel::Mv6Gen2);
+        let device = fake.open();
+        for preset in MicPreset::ALL {
+            device.set_mic_preset(preset).expect("mic preset");
+            let read = device.get_state().expect("readback").state;
+            let mut expected = read.clone();
+            preset.apply_to(&mut expected);
+            assert_eq!(read, expected, "{preset}");
+            assert_eq!(MicPreset::matching(&read), Some(preset));
+        }
     }
 
     #[test]
