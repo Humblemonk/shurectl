@@ -415,6 +415,20 @@ impl DeviceModel {
         clamped - clamped % self.gain_step_tenths()
     }
 
+    /// The Monitor Mix the device stores when sent `monitor_mix`: the MV7
+    /// encodes 1% and 2% as 0% (`mv7_text::MIX_CURVE`), so those read back
+    /// as 0% and are no change from it.
+    pub fn monitor_mix_as_stored(&self, monitor_mix: u8) -> u8 {
+        match self {
+            DeviceModel::Mv7 => mv7_text::monitor_mix_as_stored(monitor_mix),
+            DeviceModel::Mvx2u
+            | DeviceModel::Mvx2uGen2
+            | DeviceModel::Mv6
+            | DeviceModel::Mv6Gen2
+            | DeviceModel::Mv7Plus => monitor_mix,
+        }
+    }
+
     /// EQ band gain step in tenths of a dB: 0.5 dB on the MVX2U Gen 2, 2 dB on
     /// the Gen 1 and the MV6 Gen 2 (MOTIV's step there). The MV6, MV7 and MV7+
     /// have no EQ bands and never use it.

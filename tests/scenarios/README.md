@@ -87,7 +87,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `phantom-power` | MVX2U, MVX2U Gen 2 | fake, demo | Enter and Space toggle 48V and send PHANTOM; ←/→ do nothing |
 | `config-lock` | MVX2U, MV7 | fake, demo | Enter toggles Config Lock and the block shows LOCKED or Unlocked |
 | `config-lock-packets` | MVX2U | fake, demo | Config Lock sends LOCK |
-| `mv6-gen2-mic-preset` | MV6 Gen 2 | fake | Enter cycles Mic Preset through Speech, Singing and Instrument; ←/→ do nothing |
+| `mv6-gen2-mic-preset` | MV6 Gen 2 | fake | Enter cycles Mic Preset through Speech, Singing and Instrument; the live poll and `r` then read the preset's mode, Denoiser and Popper Stopper back (#232); ←/→ do nothing |
 | `mv6-gen2-mic-preset-click` | MV6 Gen 2 | fake, demo | A click on a Mic Preset pill selects that preset in one write, two pills away included; a click on the active one sends nothing |
 | `mode-auto-locks-eq` | MVX2U | fake | Switching to Auto sends MODE and shows EQ and Dynamics as locked (🔒) with the tab bar intact (the harness reads the drawn frame, not the backend's copy, which kept a stale cell after each 🔒), and Tab skips them |
 | `gain-check` | all | fake | `g` replaces the Summary with the Gain check card and sends nothing; peaks during the 500 ms settle period are ignored; after 10 s it shows the loudest peak and a gain to try, follows a gain set elsewhere, says "Heard nothing." without input, restarts on a gain change, `g` or Esc cancels, and leaving Manual stops it |
@@ -162,6 +162,7 @@ Cases a QA sweep planned but no scenario checks. Remove a line when a scenario c
 | `firmware-update-demo` | all | demo | Demo mode has no firmware version, so no badge shows, `u` does nothing, and help leaves `u` out |
 | `rename-device` | all but MV7 | fake, demo | Empty and whitespace-only device names are refused; a valid one sends DEVICE_NAME, without its non-ASCII characters |
 | `factory-reset-needs-two-enters` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake, demo | The first Enter only arms Factory Reset; moving focus or clicking cancels it; a second Enter sends it |
+| `factory-reset-cancelled-by-device-change` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | A setting changed on the device while Factory Reset is armed (mute, then mode) disarms it, and the status names the change and says the reset was cancelled; the next Enter only arms it again (#230) |
 | `factory-reset-reconnects` | MV7+, MV6 Gen 2, MVX2U Gen 2 | fake | After a reset the device drops off, reconnects, and reads back factory state |
 | `unplug-replug` | all | fake | An unplug shows DISCONNECTED; replugging reconnects on the second poll or straight away on `r` |
 | `disconnected-refuses-writes-but-mute` | all | fake | While the device shows as disconnected, a gain step is refused with "Nothing sent", sending nothing and keeping the gain shown; Mute is still tried; `s` still saves; a preset load is refused before its box opens; an already-open preset load box closes on disconnect and stays closed after automatic reconnect; after the reconnect a step goes through |

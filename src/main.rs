@@ -982,7 +982,7 @@ fn reread_stepped(
         }
         Step::MonitorMix(_) => {
             let mix = answered(app, dev.reread_mv7_monitor_mix(device::MV7_STEP_REREAD))?;
-            if shown_monitor_mix(model, mix) == shown_monitor_mix(model, base.monitor_mix) {
+            if model.monitor_mix_as_stored(mix) == model.monitor_mix_as_stored(base.monitor_mix) {
                 return Some(false);
             }
             app.device_state.monitor_mix = mix;
@@ -1029,7 +1029,7 @@ fn shown_live(model: DeviceModel, state: &protocol::DeviceState) -> ShownLive {
         muted: state.muted,
         mode: state.mode,
         manual_gain_tenths: manual.then_some(state.gain_tenths),
-        monitor_mix: shown_monitor_mix(model, state.monitor_mix),
+        monitor_mix: model.monitor_mix_as_stored(state.monitor_mix),
         playback_mix: state.playback_mix,
         auto_level: (!manual).then_some((state.auto_position, state.auto_tone)),
     }
@@ -2888,10 +2888,13 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
     // What the screen showed, to name each change against once the values
     // are in, from this poll or from the re-read a mode change causes.
     let (muted_before, mode_before) = (state.muted, state.mode);
+    // Whether a Factory Reset waited for Enter: a mode change closes the
+    // prompt before the status is written, and the status still says so.
+    let reset_was_armed = app.confirming_factory_reset;
     let auto_level_before = (state.auto_position, state.auto_tone);
     let levels_before = (
         state.gain_tenths,
-        shown_monitor_mix(model, state.monitor_mix),
+        model.monitor_mix_as_stored(state.monitor_mix),
         state.playback_mix,
     );
     if let Some(muted) = live.muted {
@@ -2968,7 +2971,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         if state.mode == InputMode::Manual && state.gain_tenths != levels_before.0 {
             changed.push(gain_line(state.gain_tenths));
         }
-        if shown_monitor_mix(model, state.monitor_mix) != levels_before.1 {
+        if model.monitor_mix_as_stored(state.monitor_mix) != levels_before.1 {
             changed.push(monitor_mix_line(model, state.monitor_mix));
         }
         if state.playback_mix != levels_before.2 {
@@ -2987,23 +2990,24 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
     }
     app.settle_focus();
     if !changed.is_empty() {
-        app.set_ok(format!("{} (changed on the device)", changed.join(", ")));
+        // The announcement replaces the Factory Reset warning, so the prompt
+        // closes with it: Enter must not confirm what the status bar no
+        // longer asks (#230). The preset load box keeps its own prompt on
+        // screen and lists the changed values, so it stays open. The device
+        // is still here, so no key is held back (`close_prompts()`).
+        app.confirming_factory_reset = false;
+        let cancelled = if reset_was_armed {
+            ". Factory reset cancelled."
+        } else {
+            ""
+        };
+        app.set_ok(format!(
+            "{} (changed on the device){cancelled}",
+            changed.join(", ")
+        ));
         note_unread(app);
     }
     Some(live)
-}
-
-/// The Monitor Mix as the device stores it: the MV7 stores 1% and 2% as 0%,
-/// so reading 0% after setting them is no change.
-fn shown_monitor_mix(model: DeviceModel, monitor_mix: u8) -> u8 {
-    match model {
-        DeviceModel::Mv7 => protocol::mv7_text::monitor_mix_as_stored(monitor_mix),
-        DeviceModel::Mvx2u
-        | DeviceModel::Mvx2uGen2
-        | DeviceModel::Mv6
-        | DeviceModel::Mv6Gen2
-        | DeviceModel::Mv7Plus => monitor_mix,
-    }
 }
 
 fn position_line(position: protocol::MicPosition) -> String {

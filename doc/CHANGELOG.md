@@ -6,6 +6,20 @@ have, run `shurectl -V` or open the Info tab.
 
 Releases that need you to do something after upgrading have an **Upgrading** note.
 
+## 2.21.2 — 2026-12-14
+
+A Factory Reset waiting for Enter now closes when a setting changes on the device, and the
+MV7's preset load box no longer lists a Monitor Mix change that loading wouldn't make.
+
+### Fixed
+
+- A Factory Reset waiting for Enter stayed armed when a setting changed on the device, such
+  as a press of its mute button: the status bar's warning gave way to the change, but Enter
+  still reset the device. The change now cancels the reset, and the status bar says so.
+  MVX2U Gen 2, MV6 Gen 2 and MV7+.
+- MV7: the preset load box listed a Monitor Mix change between 0%, 1% and 2%, which the MV7
+  stores the same way, so loading changed nothing. It now says the preset matches the device.
+
 ## 2.21.1 — 2026-12-07
 
 If shurectl can't read your device's settings when it connects, it now tells you which
