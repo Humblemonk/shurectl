@@ -7,12 +7,12 @@ Single-crate Rust binary. Prefer the simple, obvious solution over clever abstra
 
 File-specific detail lives in `.claude/rules/`. Read the matching file before editing:
 `protocol.md` for `protocol.rs`/`src/protocol/`/`device.rs`/`probe.rs` (HID packet format,
-the checklist for adding a command, usbmon debugging), `meter.md` for `meter.rs` and the
-meter code in `main.rs`, `presets.md` for `presets.rs` and the preset load wherever it lives
-(`apply_binary_preset()` in `main.rs`, `load_mv7_preset()` in `device.rs`, the load box in
-`ui.rs`), `ui.md` for `ui.rs` and `app.rs` (MOTIV Mix palette, controls, what every model
-shares). Claude Code loads these only when a matching file is read, so anything a reviewer
-must know from a diff alone belongs in **Review** below.
+the checklist for adding a command, usbmon debugging), `meter.md` for `meter.rs`,
+`gain_check.rs` and the meter code in `main.rs`, `presets.md` for `presets.rs` and the
+preset load wherever it lives (`apply_binary_preset()` in `main.rs`, `load_mv7_preset()` in
+`device.rs`, the load box in `ui.rs`), `ui.md` for `ui.rs` and `app.rs` (MOTIV Mix palette,
+controls, what every model shares). Claude Code loads these only when a matching file is read, so
+anything a reviewer must know from a diff alone belongs in **Review** below.
 
 ## Commands
 
