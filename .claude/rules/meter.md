@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/meter.rs"
+  - "src/gain_check.rs"
   - "src/main.rs"
 ---
 
