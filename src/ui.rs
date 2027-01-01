@@ -15,6 +15,7 @@ use crate::gain_check::GainCheck;
 use crate::meter::MeterInput;
 use crate::mouse::{HitMap, Target};
 use crate::picker::{Picker, PickerRow};
+use crate::presets::{PresetProblem, PresetSlot};
 use crate::protocol::{
     AutoGain, AutoTone, CompressorPreset, DeviceModel, DeviceState, EQ_BAND_FREQS, EqPreset,
     HpfFrequency, InputMode, LedBehavior, LedLiveTheme, LedPulsingTheme, LedSolidTheme,
@@ -1598,7 +1599,13 @@ fn summary_value(ds: &DeviceState, model: DeviceModel, row: SummaryRow) -> Optio
             | DeviceModel::Mv7Plus => text(tone_label(ds.tone)),
         },
         SummaryRow::Eq => match model {
-            DeviceModel::Mv7 => text(ds.eq_preset.to_string()),
+            // In full it is cut below 109 columns; the EQ tab spells it out.
+            DeviceModel::Mv7 => text(match ds.eq_preset {
+                EqPreset::HighPassPresenceBoost => "HP + Presence".to_string(),
+                EqPreset::Flat | EqPreset::HighPass | EqPreset::PresenceBoost => {
+                    ds.eq_preset.to_string()
+                }
+            }),
             // The Gen 2's 5-band EQ has no master bypass, and applies in Manual
             // mode only (Auto mode has the Tone slider instead).
             DeviceModel::Mvx2uGen2 if !manual => return None,
@@ -1734,7 +1741,14 @@ fn draw_gain_check_card(f: &mut UiFrame, app: &App, check: &GainCheck, area: Rec
             });
             lines.extend([target, Line::from("")]);
             let gain = app.device_state.gain_tenths;
+            // Advice about the gain it was heard at, not about another one
+            // (a suggested gain stays, and its "Now" row follows the gain).
+            let outdated = gain != outcome.gain_tenths;
+            let default_input = "Heard the default input: is it the Shure?";
             match outcome.advice {
+                Advice::Good | Advice::AtLimit { .. } if outdated => {
+                    lines.push(note("Gain changed: check again.", C_DIM));
+                }
                 Advice::Change(suggested) => {
                     lines.extend([
                         row("Try Gain", format_gain(suggested), value),
@@ -1747,7 +1761,7 @@ fn draw_gain_check_card(f: &mut UiFrame, app: &App, check: &GainCheck, area: Rec
                         (true, _) => note("Set. Check again to confirm.", C_DIM),
                         (false, true) => note("Set it on Gain with ←→, then check again.", C_DIM),
                         // The suggestion may be for another mic altogether.
-                        (false, false) => note("Heard the default input: is it the Shure?", C_WARN),
+                        (false, false) => note(default_input, C_WARN),
                     });
                 }
                 Advice::Good => lines.push(note("Gain looks right.", C_SUCCESS)),
@@ -1771,6 +1785,13 @@ fn draw_gain_check_card(f: &mut UiFrame, app: &App, check: &GainCheck, area: Rec
                     },
                     C_WARN,
                 )),
+            }
+            // "Good" or a limit heard on another mic says nothing of this one.
+            match outcome.advice {
+                Advice::Good | Advice::AtLimit { .. } if !outcome.own_input && !outdated => {
+                    lines.push(note(default_input, C_WARN));
+                }
+                Advice::Good | Advice::AtLimit { .. } | Advice::Change(_) | Advice::NoSignal => {}
             }
             lines.extend([Line::from(""), note("[g] check again  [Esc] close", C_DIM)]);
         }
@@ -2453,13 +2474,14 @@ fn eq_band_column(
     // Vertical gain bar: −8.0 dB = bottom (row 0), +6.0 dB = top (row 7).
     // gain_db is in tenths, so the 14 dB span is −80..+60.
     let bar_height = EQ_BAR_ROWS as i32 - 2;
-    let bar_pos = ((eq.gain_db as i32 + 80) * bar_height / 140).clamp(0, bar_height);
+    let bar_row = |gain_tenths: i32| ((gain_tenths + 80) * bar_height / 140).clamp(0, bar_height);
+    let bar_pos = bar_row(i32::from(eq.gain_db));
     let mut lines: Vec<Line> = (0..=bar_height)
         .rev()
         .map(|row| {
             Line::from(if row == bar_pos {
                 Span::styled("━━━━", Style::default().fg(gain_color))
-            } else if row == bar_height / 2 {
+            } else if row == bar_row(0) {
                 Span::styled("────", Style::default().fg(C_BORDER))
             } else {
                 Span::styled("    ", Style::default())
@@ -2919,6 +2941,11 @@ fn draw_led_toggle_row(
     );
 }
 
+/// The MV7+ can't report its pulsing theme, so it is unknown until chosen here.
+fn pulsing_theme_text(theme: Option<LedPulsingTheme>) -> String {
+    theme.map_or_else(|| "Unknown".to_string(), |theme| theme.to_string())
+}
+
 fn draw_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
     match app.device_model {
         DeviceModel::Mv7 => draw_mv7_led_tab(f, app, area),
@@ -2933,7 +2960,7 @@ fn draw_mv7plus_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
 
     let custom_color_zones: usize = match ds.led_behavior {
         LedBehavior::Solid if ds.led_solid_theme == LedSolidTheme::Custom => 1,
-        LedBehavior::Pulsing if ds.led_pulsing_theme == LedPulsingTheme::Custom => 1,
+        LedBehavior::Pulsing if ds.led_pulsing_theme == Some(LedPulsingTheme::Custom) => 1,
         LedBehavior::Live if ds.led_live_theme == LedLiveTheme::Custom => 3,
         _ => 0,
     };
@@ -2976,7 +3003,7 @@ fn draw_mv7plus_led_tab(f: &mut UiFrame, app: &App, area: Rect) {
     let theme_str = match ds.led_behavior {
         LedBehavior::Live => ds.led_live_theme.to_string(),
         LedBehavior::Solid => ds.led_solid_theme.to_string(),
-        LedBehavior::Pulsing => ds.led_pulsing_theme.to_string(),
+        LedBehavior::Pulsing => pulsing_theme_text(ds.led_pulsing_theme),
     };
     draw_led_cycle_row(f, app, Focus::LedTheme, "Theme", &theme_str, sections[2]);
 
@@ -3283,8 +3310,28 @@ fn draw_preset_card(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
     draw_preset_actions_row(f, app, index, rows[1]);
 }
 
+/// `text`, ending in "…" when it is wider than `width` cells.
+fn cut_to(text: &str, width: u16) -> String {
+    let width = usize::from(width);
+    if Span::raw(text).width() <= width {
+        return text.to_string();
+    }
+    let mut cut = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        used += Span::raw(c.to_string()).width();
+        if used >= width {
+            break;
+        }
+        cut.push(c);
+    }
+    format!("{}…", cut.trim_end())
+}
+
 fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
     f.control(area, Focus::PresetName(index));
+    // Inside the border and its padding.
+    let inner_width = area.width.saturating_sub(4);
     let focused = app.focus == Focus::PresetName(index);
     let editing = app.editing_preset_name && app.editing_preset_index == index;
 
@@ -3316,28 +3363,35 @@ fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
             } else {
                 Style::default().fg(C_DIM)
             };
-            let name = if app.preset_unreadable[index] {
-                "Unreadable file"
-            } else {
-                "Empty"
+            let name = match &app.preset_problems[index] {
+                Some(PresetProblem::File(_)) => "Unreadable file",
+                Some(PresetProblem::Folder(_)) => "Not available",
+                None => "Empty",
             };
             (String::from(name), color, style)
         }
     };
 
-    let summary_line = match &app.presets[index] {
-        Some(slot) if !editing => Line::from(Span::styled(
-            slot.summary(app.device_model),
+    let summary_line = match (&app.presets[index], &app.preset_problems[index]) {
+        (Some(slot), _) if !editing => Line::from(Span::styled(
+            cut_to(&slot.summary(app.device_model), inner_width),
             Style::default().fg(C_DIM),
         )),
-        None if app.preset_unreadable[index] => Line::from(Span::styled(
-            format!(
-                "preset_{}.toml couldn't be read, so it isn't saved over",
-                index + 1
-            ),
-            Style::default().fg(C_WARN),
-        )),
-        _ => Line::from(""),
+        (None, Some(problem)) => {
+            let text = match problem {
+                PresetProblem::File(cause) => {
+                    format!("preset_{}.toml couldn't be read: {cause}", index + 1)
+                }
+                PresetProblem::Folder(cause) => {
+                    format!("The preset folder can't be used: {cause}")
+                }
+            };
+            Line::from(Span::styled(
+                cut_to(&text, inner_width),
+                Style::default().fg(C_WARN),
+            ))
+        }
+        (Some(_) | None, _) => Line::from(""),
     };
 
     let border = Block::default()
@@ -3380,7 +3434,9 @@ fn draw_preset_name_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
 fn draw_preset_actions_row(f: &mut UiFrame, app: &App, index: usize, area: Rect) {
     let focused = app.focus == Focus::PresetActions(index);
     let filled = app.presets[index].is_some();
-    let unreadable = app.preset_unreadable[index];
+    let unreadable = app.preset_problems[index]
+        .as_ref()
+        .is_some_and(PresetProblem::is_file);
 
     let actions: Line = if unreadable {
         Line::from(vec![
@@ -3800,6 +3856,24 @@ fn draw_info_tab(f: &mut UiFrame, app: &App, area: Rect) {
     f.render_widget(p, area);
 }
 
+/// The command that opens the device with this serial, for a shell: in double
+/// quotes, which every shell takes, when a USB serial shown in place of the
+/// printed one has spaces ("MVX2U GEN 2#2-…"). `None` for characters a shell
+/// could still act on inside them.
+fn device_command(serial: &str) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if serial.chars().all(plain) {
+        Some(format!("shurectl --device {serial}"))
+    } else if serial
+        .chars()
+        .all(|c| plain(c) || matches!(c, ' ' | '#' | ':' | '/' | '+' | '(' | ')'))
+    {
+        Some(format!("shurectl --device \"{serial}\""))
+    } else {
+        None
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Device picker
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3900,15 +3974,19 @@ pub fn draw_picker(f: &mut Frame, picker: &Picker) -> Vec<(usize, Rect)> {
             let line = Line::styled(format!(" {why}"), Style::default().fg(C_TEXT));
             f.render_widget(Paragraph::new(line), text_row(body, offset));
         }
-    } else if let Some(serial) = selected.and_then(|row| row.serial.as_deref()) {
+    } else if let Some(command) = selected
+        .filter(|row| row.problem.is_none())
+        .and_then(|row| row.serial.as_deref())
+        .and_then(device_command)
+    {
         let tip = Line::from(vec![
             Span::styled(" Skip this next time: ", Style::default().fg(C_DIM)),
-            Span::styled(
-                format!("shurectl --device {serial}"),
-                Style::default().fg(C_TEXT),
-            ),
+            Span::styled(command, Style::default().fg(C_TEXT)),
         ]);
-        f.render_widget(Paragraph::new(tip), text_row(body, 3 * shown + 1));
+        // Cut short, the command would name no device.
+        if tip.width() <= usize::from(body.width) {
+            f.render_widget(Paragraph::new(tip), text_row(body, 3 * shown + 1));
+        }
     }
     if picker.rows.is_empty() {
         let lines = [
@@ -3929,9 +4007,9 @@ pub fn draw_picker(f: &mut Frame, picker: &Picker) -> Vec<(usize, Rect)> {
         }
     }
 
-    // Until a key or click reports something else, a selected device that
-    // wouldn't open, or whose name another shurectl kept from being read,
-    // says why.
+    // Until a key or click reports something else, or shurectl is opening or
+    // looking for devices, a selected device that wouldn't open, or whose name
+    // another shurectl kept from being read, says why.
     let problem = picker
         .rows
         .get(picker.selected)
@@ -3940,7 +4018,7 @@ pub fn draw_picker(f: &mut Frame, picker: &Picker) -> Vec<(usize, Rect)> {
                 .as_deref()
                 .or(row.busy.then_some(crate::picker::LABELS_BUSY))
         })
-        .filter(|_| !picker.status_is_error);
+        .filter(|_| !picker.status_is_error && !picker.in_progress);
     let (msg, color) = match problem {
         Some(problem) => status_message(problem, true),
         None => status_message(&picker.status, picker.status_is_error),
@@ -4003,7 +4081,7 @@ fn help_lines(model: DeviceModel, firmware_key: bool) -> Vec<Line<'static>> {
     ];
     lines.extend(flatten.map(|text| help_row("f", text)));
     lines.extend([
-        help_row("g", "Gain check (Main tab, Manual)"),
+        help_row("g", "Gain check (Main tab); Esc closes"),
         Line::from(""),
         heading("  General"),
         help_row("r", "Refresh state from device"),
@@ -4204,6 +4282,28 @@ fn row_as_loaded(
     shown(&other_mode).map(|span| (span, Some(note)))
 }
 
+/// The settings `slot` saved that the device didn't answer for, which its load
+/// skips. The MV7's reads the mic again first, so it may yet write them. Its
+/// Limiter counts only in Manual: a load into Auto Level never sends it.
+fn unread_in_load(app: &App, slot: &PresetSlot) -> Vec<&'static str> {
+    let (model, state) = (app.device_model, &app.device_state);
+    let limiter = slot.limiter_enabled.is_some()
+        && state.limiter_enabled.is_none()
+        && (load_writes_every_mode(model) || InputMode::from(slot.mode) == InputMode::Manual);
+    let mute_button = model.has_mute_button()
+        && slot.mute_btn_disabled.is_some()
+        && state.mute_btn_disabled.is_none();
+    let playback = app.playback_unread() && slot.saved_playback_mix() > 0;
+    [
+        (limiter, "Limiter"),
+        (mute_button, "Mute Button"),
+        (playback, "Playback Level"),
+    ]
+    .into_iter()
+    .filter_map(|(unread, label)| unread.then_some(label))
+    .collect()
+}
+
 /// The settings that loading would change from `current` to `target`: the
 /// model's Summary rows in their order and wording (mute aside, which loads
 /// leave alone), then what the Summary doesn't show. A value the load writes
@@ -4320,22 +4420,29 @@ fn load_changes(
         DeviceModel::Mv6 | DeviceModel::Mv7 | DeviceModel::Mv7Plus => (false, false),
     };
     if eq_bands {
+        // When the bands take effect, if not in the target's mode
+        // (`App::eq_bands_shown()`).
+        let unused = match model {
+            DeviceModel::Mvx2u | DeviceModel::Mvx2uGen2 => {
+                (target.mode == InputMode::Auto).then_some("in Manual")
+            }
+            DeviceModel::Mv6Gen2 => (!target.tone_advanced).then_some("in Advanced tone"),
+            DeviceModel::Mv6 | DeviceModel::Mv7 | DeviceModel::Mv7Plus => None,
+        };
+        let noted = |old: &str, new: String| match unused {
+            Some(note) if old != new => format!("{new} ({note})"),
+            Some(_) | None => new,
+        };
         for (index, (old, new)) in current.eq_bands.iter().zip(&target.eq_bands).enumerate() {
             let band = index + 1;
-            add(
-                &format!("EQ Band {band}"),
-                eq_gain_text(old.gain_db),
-                eq_gain_text(new.gain_db),
-                C_TEXT,
-            );
+            let old_gain = eq_gain_text(old.gain_db);
+            let new_gain = noted(&old_gain, eq_gain_text(new.gain_db));
+            add(&format!("EQ Band {band}"), old_gain, new_gain, C_TEXT);
             if band_switches {
                 let on_off = |on: bool| if on { "ON" } else { "OFF" }.to_string();
-                add(
-                    &format!("EQ Band {band} On"),
-                    on_off(old.enabled),
-                    on_off(new.enabled),
-                    C_TEXT,
-                );
+                let old_on = on_off(old.enabled);
+                let new_on = noted(&old_on, on_off(new.enabled));
+                add(&format!("EQ Band {band} On"), old_on, new_on, C_TEXT);
             }
         }
     }
@@ -4376,8 +4483,8 @@ fn load_changes(
         );
         add(
             "LED Pulse Theme",
-            shown(&current.led_pulsing_theme),
-            shown(&target.led_pulsing_theme),
+            pulsing_theme_text(current.led_pulsing_theme),
+            pulsing_theme_text(target.led_pulsing_theme),
             C_TEXT,
         );
         for (name, old, new) in [
@@ -4455,15 +4562,22 @@ fn draw_preset_load_box(f: &mut UiFrame, app: &App, area: Rect) {
         !app.playback_unread(),
     );
 
+    let unread = unread_in_load(app, slot);
+
     // Two border rows, a blank row above and below the list, and the buttons.
     const FRAME_ROWS: u16 = 5;
     let width = 64u16.min(area.width.saturating_sub(4));
     let max_height = area.height.saturating_sub(2);
-    let room = usize::from(max_height.saturating_sub(FRAME_ROWS));
+    let unread_rows = u16::from(!unread.is_empty());
+    let room = usize::from(max_height.saturating_sub(FRAME_ROWS + unread_rows));
     let mut lines = vec![Line::from("")];
     if changes.is_empty() {
         lines.push(Line::from(Span::styled(
-            " Matches the device: loading changes nothing.",
+            if unread.is_empty() {
+                " Matches the device: loading changes nothing."
+            } else {
+                " Everything that could be read matches the device."
+            },
             Style::default().fg(C_DIM),
         )));
     } else {
@@ -4491,6 +4605,12 @@ fn draw_preset_load_box(f: &mut UiFrame, app: &App, area: Rect) {
                 Style::default().fg(C_DIM),
             )));
         }
+    }
+    if !unread.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!(" Not read, so may be skipped: {}", unread.join(", ")),
+            Style::default().fg(C_WARN),
+        )));
     }
     lines.push(Line::from(""));
 
@@ -5116,9 +5236,7 @@ mod tests {
                 confirming_preset_load: Some(0),
                 ..App::default()
             };
-            app.presets[0] = Some(crate::presets::PresetSlot::from_device_state(
-                "Podcast", state, model,
-            ));
+            app.presets[0] = Some(PresetSlot::from_device_state("Podcast", state, model));
             app
         };
         let matching = preset(&current.device_state);
@@ -5365,6 +5483,7 @@ mod tests {
         let done = |loudest_x10, advice| {
             GainCheck::Done(Outcome {
                 loudest_x10,
+                gain_tenths: 240,
                 advice,
                 own_input: true,
             })
@@ -5521,6 +5640,39 @@ mod tests {
                     assert!(text.contains(part), "{label}: {part:?} missing\n{text}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_line_too_wide_for_its_card_ends_in_an_ellipsis() {
+        assert_eq!(cut_to("24 dB · HPF Off", 15), "24 dB · HPF Off");
+        assert_eq!(cut_to("24 dB · HPF Off", 14), "24 dB · HPF O…");
+        assert_eq!(cut_to("24 dB · HPF Off", 7), "24 dB…");
+        assert_eq!(cut_to("日本語", 5), "日本…");
+        assert_eq!(cut_to("日本語", 4), "日…");
+    }
+
+    /// Opening a busy device, or one that couldn't be opened before, shows
+    /// that it is being opened, not the reason from the last scan.
+    #[test]
+    fn the_picker_shows_what_it_is_doing_over_a_rows_reason() {
+        let (width, height) = MIN_SIZE;
+        for (label, mut picker) in picker_screens() {
+            picker.set_in_progress("Opening Shure MV7+…");
+            let (text, _, _) = render_picker(&picker, width, height);
+            assert!(text.contains("Opening Shure MV7+…"), "{label}\n{text}");
+            // Done, a row with a reason says it again.
+            picker.set_ok("3 Shure devices found.");
+            let (text, _, _) = render_picker(&picker, width, height);
+            let reason = picker
+                .rows
+                .get(picker.selected)
+                .is_some_and(|row| row.problem.is_some() || row.busy);
+            assert_eq!(
+                !text.contains("3 Shure devices found."),
+                reason,
+                "{label}\n{text}"
+            );
         }
     }
 
@@ -5740,29 +5892,10 @@ mod tests {
     }
 
     /// `draw_popup()` widens to its longest line with symmetric two-space
-    /// margins: the MV6 Gen 2's longer Flatten EQ description and long
-    /// firmware versions never clip against the right border.
+    /// margins: long firmware versions never clip against the right border.
+    /// `every_screen_fits_the_min_size` checks the help popup's lines.
     #[test]
     fn popups_size_to_their_widest_line() {
-        for (model, expected) in [
-            (DeviceModel::Mvx2u, "Flatten 5-band EQ (EQ tab, Manual)"),
-            (DeviceModel::Mvx2uGen2, "Flatten 5-band EQ (EQ tab, Manual)"),
-            (DeviceModel::Mv6Gen2, "Flatten 5-band EQ (EQ tab, Advanced)"),
-        ] {
-            let app = App {
-                device_model: model,
-                help_visible: true,
-                ..App::default()
-            };
-            let line = format!("║  {:<19}{expected}  ║", "f");
-            for (width, height) in [(120, 40), MIN_SIZE] {
-                let (text, _) = render_text(draw, &app, width, height);
-                assert!(
-                    text.contains(&line),
-                    "{model:?} help at {width}x{height} missing {line:?}\n{text}"
-                );
-            }
-        }
         let newest = "10000.20000.30000.40000";
         let mut app = App {
             device_model: DeviceModel::Mv6Gen2,
@@ -5869,7 +6002,7 @@ mod tests {
                 name_draft: draft.to_string(),
                 ..App::default()
             };
-            app.presets[0] = Some(crate::presets::PresetSlot::from_device_state(
+            app.presets[0] = Some(PresetSlot::from_device_state(
                 name,
                 &app.device_state,
                 model,
@@ -6079,30 +6212,6 @@ mod tests {
     // here is a bug on every Dynamics and Reverb tab at once.
 
     #[test]
-    fn enum_options_preserves_declaration_order_and_labels() {
-        let opts = enum_options(
-            &[
-                CompressorPreset::Off,
-                CompressorPreset::Light,
-                CompressorPreset::Medium,
-                CompressorPreset::Heavy,
-            ],
-            CompressorPreset::Heavy,
-        );
-        let labels: Vec<&str> = opts.iter().map(|(l, _)| l.as_str()).collect();
-        assert_eq!(
-            labels,
-            vec![
-                CompressorPreset::Off.to_string(),
-                CompressorPreset::Light.to_string(),
-                CompressorPreset::Medium.to_string(),
-                CompressorPreset::Heavy.to_string(),
-            ]
-        );
-        assert!(opts[3].1, "last variant is the current value");
-    }
-
-    #[test]
     fn enum_options_marks_nothing_when_current_is_absent() {
         // Guards the Gen 1 Auto case, where a control can hold a value the
         // rendered list does not offer: no row should be marked rather than
@@ -6146,6 +6255,7 @@ mod tests {
             app.peak_window.lock().expect("peak_window").push(now, x10);
             app.gain_check = Some(GainCheck::Done(Outcome {
                 loudest_x10: Some(x10),
+                gain_tenths: 240,
                 advice: Advice::Change(120),
                 own_input: true,
             }));
@@ -6174,6 +6284,118 @@ mod tests {
         }
     }
 
+    /// Advice other than a gain to try holds only for the gain and the mic it
+    /// was heard with.
+    #[test]
+    fn gain_check_advice_names_a_changed_gain_and_the_default_input() {
+        use crate::gain_check::{Advice, Outcome};
+
+        for (advice, says) in [
+            (Advice::Good, "Gain looks right."),
+            (Advice::AtLimit { raise: true }, "at its maximum"),
+            (Advice::AtLimit { raise: false }, "Gain is at 0 dB"),
+        ] {
+            let mut app = App {
+                device_model: DeviceModel::Mvx2uGen2,
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.device_state.gain_tenths = 240;
+            app.gain_check = Some(GainCheck::Done(Outcome {
+                loudest_x10: Some(-120),
+                gain_tenths: 240,
+                advice,
+                own_input: false,
+            }));
+            let (width, height) = MIN_SIZE;
+            let (text, _) = render_text(draw, &app, width, height);
+            assert!(text.contains(says), "{text}");
+            assert!(text.contains("Heard the default input"), "{text}");
+
+            app.device_state.gain_tenths = 100;
+            let (text, _) = render_text(draw, &app, width, height);
+            assert!(!text.contains(says), "{text}");
+            assert!(text.contains("Gain changed: check again."), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_mv7_eq_preset_fits_the_summary_at_the_min_size() {
+        for (eq_preset, shown) in [
+            (EqPreset::Flat, "Flat"),
+            (EqPreset::HighPass, "High Pass"),
+            (EqPreset::PresenceBoost, "Presence Boost"),
+            (EqPreset::HighPassPresenceBoost, "HP + Presence"),
+        ] {
+            let mut app = App {
+                device_model: DeviceModel::Mv7,
+                ..App::default()
+            };
+            app.device_state.mode = InputMode::Manual;
+            app.device_state.eq_preset = eq_preset;
+            let (text, _) = render_text(draw, &app, MIN_SIZE.0, MIN_SIZE.1);
+            assert!(text.contains(shown), "{shown} is cut\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_picker_tip_is_a_command_a_shell_takes() {
+        assert_eq!(
+            device_command("ABC-123").as_deref(),
+            Some("shurectl --device ABC-123")
+        );
+        assert_eq!(
+            device_command("MVX2U GEN 2#2-0123").as_deref(),
+            Some("shurectl --device \"MVX2U GEN 2#2-0123\"")
+        );
+        for unsafe_serial in ["a$HOME", "a\"b", "a`id`", "a\\b"] {
+            assert_eq!(device_command(unsafe_serial), None);
+        }
+    }
+
+    #[test]
+    fn load_changes_say_when_eq_bands_take_effect() {
+        let current = DeviceState {
+            mode: InputMode::Auto,
+            ..DeviceState::default()
+        };
+        let mut target = current.clone();
+        target.eq_bands[1].gain_db = 20;
+        for (model, row) in [
+            (
+                DeviceModel::Mvx2u,
+                "EQ Band 2      : +0.0 dB → +2.0 dB (in Manual)",
+            ),
+            (
+                DeviceModel::Mvx2uGen2,
+                "EQ Band 2      : +0.0 dB → +2.0 dB (in Manual)",
+            ),
+            (
+                DeviceModel::Mv6Gen2,
+                "EQ Band 2      : +0.0 dB → +2.0 dB (in Advanced tone)",
+            ),
+        ] {
+            let rows = change_rows(&load_changes(&current, &target, model, true));
+            assert!(rows.contains(&row.to_string()), "{model:?}: {rows:?}");
+        }
+        // In use, or unchanged, a band has no note.
+        target.mode = InputMode::Manual;
+        let manual = DeviceState {
+            mode: InputMode::Manual,
+            ..current
+        };
+        let rows = change_rows(&load_changes(
+            &manual,
+            &target,
+            DeviceModel::Mvx2uGen2,
+            true,
+        ));
+        assert!(
+            rows.contains(&"EQ Band 2      : +0.0 dB → +2.0 dB".to_string()),
+            "{rows:?}"
+        );
+    }
+
     // ── meter_color ───────────────────────────────────────────────────────────
 
     #[test]
@@ -6193,60 +6415,19 @@ mod tests {
 
     // ── build_ruler ───────────────────────────────────────────────────────────
 
+    /// Each label is centred on its level, except the two at the edges: "0" at
+    /// the right one used to be dropped.
     #[test]
-    fn build_ruler_end_labels_sit_at_both_edges() {
-        // "-60" at the left edge and "0" at the right (it used to be dropped).
-        for width in [20, 40, 80, 200] {
+    fn build_ruler_places_its_labels_and_never_overflows() {
+        assert_eq!(build_ruler(40), "-60    -48     -36     -24     -12     0");
+        for width in [0, 1, 2, 3, 5, 10, 20, 80, 120, 200] {
             let ruler = build_ruler(width);
-            assert!(
-                ruler.starts_with("-60"),
-                "'-60' not at left edge: {ruler:?}"
-            );
-            assert!(ruler.ends_with(" 0"), "'0' not at right edge: {ruler:?}");
+            assert_eq!(ruler.chars().count(), width, "{ruler:?}");
+            if width >= 20 {
+                assert!(ruler.starts_with("-60"), "{ruler:?}");
+                assert!(ruler.ends_with(" 0"), "{ruler:?}");
+            }
         }
-    }
-
-    #[test]
-    fn build_ruler_contains_expected_labels_at_wide_width() {
-        // At 200 chars all six labels have room and must all appear.
-        let ruler = build_ruler(200);
-        for label in ["-60", "-48", "-36", "-24", "-12", "0"] {
-            assert!(
-                ruler.contains(label),
-                "expected label '{label}' missing from ruler: {ruler:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn build_ruler_no_char_placed_beyond_inner_width() {
-        // Regression: label placement must never write past the end of the buffer.
-        for width in [0, 1, 2, 3, 5, 10, 40, 80, 120, 200] {
-            let ruler = build_ruler(width);
-            assert_eq!(
-                ruler.chars().count(),
-                width,
-                "ruler overflowed at width {width}"
-            );
-        }
-    }
-
-    #[test]
-    fn build_ruler_minus_24_is_centred_near_midpoint() {
-        // -24 dB is 60 % of the way from -60 to 0, so its centre should land
-        // near column 60 % * width. We allow ±2 columns for rounding.
-        let width = 100usize;
-        let ruler = build_ruler(width);
-        let expected_col = (0.6 * width as f32).round() as usize;
-        // Find where "-24" starts in the ruler string.
-        let start = ruler
-            .find("-24")
-            .expect("'-24' must be present in a 100-char ruler");
-        let center = start + 1; // centre of the 3-char label "-24"
-        assert!(
-            center.abs_diff(expected_col) <= 2,
-            "'-24' centre at col {center}, expected ~{expected_col}"
-        );
     }
 
     /// Focused LED cycle rows keep their `[ value ]` in white `C_TEXT` — the

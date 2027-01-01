@@ -178,20 +178,21 @@ pub fn get_limiter() -> TextCommand {
     TextCommand::block(BLOCK_LIMITER, None)
 }
 
-/// Every query needed for a full state readback.
-pub fn state_queries() -> Vec<TextCommand> {
+/// Every query needed for a full state readback, each with its setting's name
+/// in the UI.
+pub fn state_queries() -> Vec<(&'static str, TextCommand)> {
     vec![
-        get_mute(),
-        get_gain(),
-        get_dsp_mode(),
-        TextCommand::named(LOCK, None),
-        TextCommand::named(METER_MODE, None),
-        TextCommand::named(DIM_MODE, None),
-        get_monitor_mix(),
-        TextCommand::block(BLOCK_COMPRESSOR, None),
-        TextCommand::block(BLOCK_EQ, None),
-        TextCommand::named(FW_VERSION, None),
-        get_serial(),
+        ("Mute", get_mute()),
+        ("Gain", get_gain()),
+        ("Input Mode", get_dsp_mode()),
+        ("Config Lock", TextCommand::named(LOCK, None)),
+        ("Live Meter", TextCommand::named(METER_MODE, None)),
+        ("Night Mode", TextCommand::named(DIM_MODE, None)),
+        ("Monitor Mix", get_monitor_mix()),
+        ("Compressor", TextCommand::block(BLOCK_COMPRESSOR, None)),
+        ("EQ", TextCommand::block(BLOCK_EQ, None)),
+        ("Firmware", TextCommand::named(FW_VERSION, None)),
+        ("Serial Number", get_serial()),
     ]
 }
 
@@ -356,6 +357,7 @@ fn apply_dsp_mode(number: u8, state: &mut DeviceState) -> bool {
         _ => return false,
     };
     state.mode = InputMode::Auto;
+    state.auto_level_known = true;
     state.auto_position = position;
     state.auto_tone = tone;
     true
@@ -758,7 +760,10 @@ mod tests {
 
     #[test]
     fn every_command_fits_in_one_report() {
-        let mut commands = state_queries();
+        let mut commands: Vec<TextCommand> = state_queries()
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect();
         commands.extend([
             set_monitor_mix(37),
             set_gain(360),
@@ -779,16 +784,6 @@ mod tests {
         assert_eq!(set_lock(true).line, "lock on");
         assert_eq!(set_live_meter(false).line, "meterMode off");
         assert_eq!(set_night_mode(true).line, "dimMode on");
-        assert_eq!(
-            set_compressor(CompressorPreset::Light).line,
-            "setBlock 19 00000001"
-        );
-        assert_eq!(
-            set_compressor(CompressorPreset::Heavy).line,
-            "setBlock 19 00000003"
-        );
-        assert_eq!(set_eq(EqPreset::Flat).line, "setBlock 31 00000000");
-        assert_eq!(set_eq(EqPreset::PresenceBoost).line, "setBlock 31 00000002");
         assert_eq!(
             set_dsp_mode(InputMode::Manual, MicPosition::Far, AutoTone::Bright).line,
             "dspMode 01"
@@ -828,26 +823,31 @@ mod tests {
     }
 
     #[test]
-    fn set_gain_snaps_down_to_the_hardware_grid() {
-        // Observed on the device: 25 → 24, 20 → 19.5, 10 → 9, 35.5 → 34.5.
-        assert_eq!(set_gain(250).line, "inputGain 24");
-        assert_eq!(set_gain(200).line, "inputGain 19.5");
-        assert_eq!(set_gain(100).line, "inputGain 9");
-        assert_eq!(set_gain(355).line, "inputGain 34.5");
-        assert_eq!(set_gain(285).line, "inputGain 28.5");
-        assert_eq!(set_gain(0).line, "inputGain 0");
+    fn set_gain_snaps_down_to_the_hardware_grid_and_its_36_db_maximum() {
+        for (tenths, sent) in [
+            // Observed on the device: 25 → 24, 20 → 19.5, 10 → 9, 35.5 → 34.5.
+            (250, "24"),
+            (200, "19.5"),
+            (100, "9"),
+            (355, "34.5"),
+            (285, "28.5"),
+            (0, "0"),
+            (600, "36"),
+            (u16::MAX, "36"),
+        ] {
+            assert_eq!(set_gain(tenths).line, format!("inputGain {sent}"));
+        }
     }
 
+    /// Captured with getBlock 22 after moving MOTIV's slider.
     #[test]
-    fn set_gain_clamps_to_36_db() {
-        assert_eq!(set_gain(600).line, "inputGain 36");
-        assert_eq!(snap_gain(u16::MAX), 360);
-    }
-
-    #[test]
-    fn monitor_mix_encodes_to_the_words_motiv_wrote() {
-        // Captured with getBlock 22 after moving MOTIV's slider.
-        let captured = [
+    fn monitor_mix_matches_the_words_motiv_wrote() {
+        let decoded = |data: &str| {
+            let mut state = DeviceState::default();
+            assert!(apply_reply(&format!("block 22 {data}"), &mut state));
+            state.monitor_mix
+        };
+        for (mix, data) in [
             (0, "000020C5004026E7"),
             (10, "0000B845004026E7"),
             (26, "0006CB9A004026E7"),
@@ -858,42 +858,14 @@ mod tests {
             (90, "002026F30000B845"),
             (98, "002026F300002E49"),
             (100, "002026F3000020C5"),
-        ];
-        for (mix, data) in captured {
-            assert_eq!(
-                set_monitor_mix(mix).line,
-                format!("setBlock 22 {data}"),
-                "mix {mix}%"
-            );
+        ] {
+            let sent = set_monitor_mix(mix).line;
+            assert_eq!(sent, format!("setBlock 22 {data}"), "mix {mix}%");
+            assert_eq!(decoded(data), mix, "block 22 {data}");
         }
-    }
-
-    #[test]
-    fn monitor_mix_clamps_above_100() {
+        // MOTIV's 2% value, which it writes one count below the floor.
+        assert_eq!(decoded("000020C4004026E7"), 0);
         assert_eq!(set_monitor_mix(250), set_monitor_mix(100));
-    }
-
-    #[test]
-    fn monitor_mix_decodes_motiv_captures() {
-        // Includes MOTIV's 2% value, which it writes one count below the floor.
-        let captured = [
-            ("000020C5004026E7", 0),
-            ("000020C4004026E7", 0),
-            ("0000B845004026E7", 10),
-            ("0006CB9A004026E7", 26),
-            ("00144961004026E7", 40),
-            ("002026F3004026E7", 50),
-            ("002026F3002026F3", 60),
-            ("002026F300099941", 74),
-            ("002026F30000B845", 90),
-            ("002026F300002E49", 98),
-            ("002026F3000020C5", 100),
-        ];
-        for (data, mix) in captured {
-            let mut state = DeviceState::default();
-            assert!(apply_reply(&format!("block 22 {data}"), &mut state));
-            assert_eq!(state.monitor_mix, mix, "block 22 {data}");
-        }
     }
 
     #[test]
@@ -973,38 +945,27 @@ mod tests {
     }
 
     #[test]
-    fn apply_reply_decodes_blocks() {
-        let mut state = DeviceState::default();
-        assert!(apply_reply("block 19 00000002", &mut state));
-        assert_eq!(state.compressor, CompressorPreset::Medium);
-        assert!(apply_reply("block 31 00000003", &mut state));
-        assert_eq!(state.eq_preset, EqPreset::HighPassPresenceBoost);
-        assert!(apply_reply("block 31 00000001", &mut state));
-        assert_eq!(state.eq_preset, EqPreset::HighPass);
-    }
-
-    #[test]
     fn eq_and_compressor_roundtrip() {
-        for preset in [
-            EqPreset::Flat,
-            EqPreset::HighPass,
-            EqPreset::PresenceBoost,
-            EqPreset::HighPassPresenceBoost,
+        for (preset, data) in [
+            (EqPreset::Flat, "00000000"),
+            (EqPreset::HighPass, "00000001"),
+            (EqPreset::PresenceBoost, "00000002"),
+            (EqPreset::HighPassPresenceBoost, "00000003"),
         ] {
-            let reply = set_eq(preset).line.replacen("setBlock", "block", 1);
+            assert_eq!(set_eq(preset).line, format!("setBlock 31 {data}"));
             let mut state = DeviceState::default();
-            assert!(apply_reply(&reply, &mut state));
+            assert!(apply_reply(&format!("block 31 {data}"), &mut state));
             assert_eq!(state.eq_preset, preset);
         }
-        for preset in [
-            CompressorPreset::Off,
-            CompressorPreset::Light,
-            CompressorPreset::Medium,
-            CompressorPreset::Heavy,
+        for (preset, data) in [
+            (CompressorPreset::Off, "00000000"),
+            (CompressorPreset::Light, "00000001"),
+            (CompressorPreset::Medium, "00000002"),
+            (CompressorPreset::Heavy, "00000003"),
         ] {
-            let reply = set_compressor(preset).line.replacen("setBlock", "block", 1);
+            assert_eq!(set_compressor(preset).line, format!("setBlock 19 {data}"));
             let mut state = DeviceState::default();
-            assert!(apply_reply(&reply, &mut state));
+            assert!(apply_reply(&format!("block 19 {data}"), &mut state));
             assert_eq!(state.compressor, preset);
         }
     }
@@ -1091,12 +1052,6 @@ mod tests {
         far_dark.auto_tone = AutoTone::Dark;
         assert!(mode_change(&target, &far_dark).is_some());
         assert_eq!(mode_change(&target, &target), None);
-    }
-
-    #[test]
-    fn setting_changes_is_empty_for_a_matching_preset() {
-        let state = manual_state();
-        assert!(setting_changes(&state, &state, true).is_empty());
     }
 
     #[test]

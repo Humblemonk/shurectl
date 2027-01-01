@@ -1,0 +1,12 @@
+# Settings that only some models have, away from their defaults, so every model
+# lacks at least one of them. Loading it must not look like a change to the device.
+name = "From elsewhere"
+gain_db = 20.0
+mode = "manual"
+auto_position = "far"
+auto_tone = "bright"
+limiter_enabled = true
+compressor = "medium"
+denoiser_enabled = true
+popper_stopper_enabled = false
+tone = 5

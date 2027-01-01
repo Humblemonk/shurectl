@@ -1,0 +1,19 @@
+{"scenario": "mv7-limiter-read-late-still-loads", "models": ["mv7"], "modes": ["fake"]}
+{"click_on": "Dynamics"}
+{"click_on": "Limiter"}
+{"expect": {"text_sent": "setBlock 1F 00000001"}}
+{"click_on": "Presets"}
+{"key": "s"}
+{"click_on": "Dynamics"}
+{"click_on": "Limiter"}
+{"expect": {"text_sent": "setBlock 1F 00000000", "state": {"limiter_enabled": false}}}
+{"device": {"unanswered_line": "getBlock 1F"}}
+{"key": "r"}
+{"expect": {"status": "Couldn't read Limiter: ", "state": {"limiter_enabled": null}}}
+{"device": {"unanswered_line": null}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"screen_contains": "Not read, so may be skipped: Limiter", "screen_not_contains": "changes nothing"}}
+{"key": "Enter"}
+{"expect": {"text_sent": "setBlock 1F 00000001", "status": "Loaded \"Preset 1\".", "state": {"limiter_enabled": true}, "screen_not_contains": "not loaded"}}

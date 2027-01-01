@@ -8,7 +8,7 @@
 {"click_on": "Main"}
 {"device": {"unanswered_line": "getBlock 1F"}}
 {"key": "r"}
-{"expect": {"state": {"limiter_enabled": null, "gain_tenths": 240}, "screen_contains": ["Limiter", "Unknown"], "status": "optional setting", "connected": true}}
+{"expect": {"state": {"limiter_enabled": null, "gain_tenths": 240}, "screen_contains": ["Limiter", "Unknown"], "status": "Couldn't read Limiter: no reply from the MV7", "connected": true}}
 {"click_on": "Dynamics"}
 {"key": "Enter"}
 {"key": "Space"}

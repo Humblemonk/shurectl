@@ -8,7 +8,7 @@ use crossterm::event::KeyCode;
 use crate::firmware::{FirmwareStatus, LatestFirmware};
 use crate::gain_check::{GainCheck, Listening};
 use crate::meter::{MeterInput, PeakWindow};
-use crate::presets::{PRESET_COUNT, PresetSlot};
+use crate::presets::{PRESET_COUNT, PresetProblem, PresetSlot, settings_differ};
 use crate::protocol::{
     AutoGain, AutoTone, CompressorPreset, DeviceModel, DeviceState, EqPreset, HpfFrequency,
     InputMode, LedBehavior, LedBrightness, LedLiveTheme, LedPulsingTheme, LedSolidTheme,
@@ -206,9 +206,9 @@ pub struct App {
     pub device_model: DeviceModel,
     /// Loaded preset slots. `None` means the slot file does not exist yet.
     pub presets: [Option<PresetSlot>; PRESET_COUNT],
-    /// Slots whose file couldn't be read at startup: shown as such, and `s`
-    /// refuses to save over them until `d` deletes the file.
-    pub preset_unreadable: [bool; PRESET_COUNT],
+    /// Why a slot's file couldn't be read when last tried: shown on its card,
+    /// and `s` refuses to save over it until `d` deletes the file.
+    pub preset_problems: [Option<PresetProblem>; PRESET_COUNT],
     /// Set to `true` while the user is typing a new name for a preset slot.
     pub editing_preset_name: bool,
     /// Which slot index is being edited (valid when `editing_preset_name` is true).
@@ -236,6 +236,16 @@ pub struct App {
     /// reconnect whose readback fails holds keys back (`input_cut_short`).
     /// A readback that works clears it too.
     pub prompt_closed_by_device: bool,
+    /// A preset load that failed after some of its writes may have gone out,
+    /// until the next readback that works shows whether they did.
+    pub load_cut_short: Option<LoadCutShort>,
+    /// The load that readback showed had changed something, until a load
+    /// finishes: a retry that fails too is measured against the settings
+    /// before this one.
+    pub partly_loaded: Option<LoadCutShort>,
+    /// What that readback found (`LoadCutShort::note()`), for the status of
+    /// whoever asked for it.
+    pub load_note: Option<String>,
     /// Mute shows OFF because nothing could read it, not because the device
     /// said so (`main.rs::mark_never_read()`, `keep_read_settings_unread()`,
     /// a mute write whose readback failed). The live poll's first answer is
@@ -273,7 +283,8 @@ pub struct App {
     /// The input the meter listens to, while it runs.
     pub meter_input: Option<MeterInput>,
     /// Set when the device handle is replaced (a reconnect), or by `r` while
-    /// the meter isn't on the device's own input, so the event loop starts the
+    /// the meter isn't on the device's own input or has gone silent
+    /// (`meter_is_silent()`), so the event loop starts the
     /// meter on the device's input again.
     pub meter_restart_pending: bool,
     /// The last reopen of the device failed and the status says so ("Can't
@@ -304,9 +315,12 @@ impl Default for App {
             firmware_notice_visible: false,
             device_model: DeviceModel::Mvx2u,
             presets: [None, None, None, None],
-            preset_unreadable: [false; PRESET_COUNT],
+            preset_problems: [const { None }; PRESET_COUNT],
             input_cut_short: false,
             prompt_closed_by_device: false,
+            load_cut_short: None,
+            partly_loaded: None,
+            load_note: None,
             mute_unconfirmed: false,
             preset_name_before: None,
             editing_preset_name: false,
@@ -548,6 +562,16 @@ impl App {
         }
     }
 
+    /// Whether the meter's stream has delivered nothing for its long window
+    /// (3 s). A running stream reads silence as the meter's floor, so this one
+    /// has ended or never started.
+    pub fn meter_is_silent(&self) -> bool {
+        let now = self.meter_clock.unwrap_or_else(Instant::now);
+        self.peak_window
+            .lock()
+            .is_ok_and(|window| window.long.max(now).is_none())
+    }
+
     /// The Level meter's Enter, a second click on it, or `g` on the Main tab:
     /// cancel the running gain check, or start one where it can suggest a
     /// gain, saying why not elsewhere. Starting one replaces a shown result.
@@ -595,8 +619,12 @@ impl App {
     /// unread, out of Manual mode, or the mic muted. All but a mute also close
     /// a result, whose "Now" gain would no longer be known or apply. A gain
     /// change while it listens starts it over, since the loudest peak would
-    /// otherwise mix two gains.
-    pub fn sample_gain_check(&mut self, now: Instant) {
+    /// otherwise mix two gains. Not while a wheel step is on screen but not
+    /// sent (`step_pending`): the device still has the old gain, and may keep
+    /// it if the step is refused.
+    /// The stop goes after a status the same step set (`status_is_new`), such
+    /// as the preset load that left Manual mode, instead of hiding it.
+    pub fn sample_gain_check(&mut self, now: Instant, status_is_new: bool, step_pending: bool) {
         let Some(check) = &self.gain_check else {
             return;
         };
@@ -612,12 +640,16 @@ impl App {
         };
         if let Some(stop) = stop {
             self.gain_check = None;
-            if listening {
+            if listening && status_is_new && !self.status_is_error {
+                let done = self.status_message.trim_end_matches('.');
+                self.set_ok(format!("{done}. {stop}"));
+            } else if listening {
                 self.add_status(stop, false);
             }
             return;
         }
         if let Some(GainCheck::Listening(listening)) = &self.gain_check
+            && !step_pending
             && listening.gain_tenths != self.device_state.gain_tenths
         {
             self.gain_check = Some(GainCheck::Listening(Listening::new(
@@ -1410,7 +1442,7 @@ impl App {
         let ds = &self.device_state;
         match ds.led_behavior {
             LedBehavior::Solid if ds.led_solid_theme == LedSolidTheme::Custom => Focus::LedSolidR,
-            LedBehavior::Pulsing if ds.led_pulsing_theme == LedPulsingTheme::Custom => {
+            LedBehavior::Pulsing if ds.led_pulsing_theme == Some(LedPulsingTheme::Custom) => {
                 Focus::LedPulsingR
             }
             LedBehavior::Live if ds.led_live_theme == LedLiveTheme::Custom => Focus::LedLiveEdgeR,
@@ -1423,7 +1455,7 @@ impl App {
         let ds = &self.device_state;
         match ds.led_behavior {
             LedBehavior::Solid if ds.led_solid_theme == LedSolidTheme::Custom => Focus::LedSolidB,
-            LedBehavior::Pulsing if ds.led_pulsing_theme == LedPulsingTheme::Custom => {
+            LedBehavior::Pulsing if ds.led_pulsing_theme == Some(LedPulsingTheme::Custom) => {
                 Focus::LedPulsingB
             }
             LedBehavior::Live if ds.led_live_theme == LedLiveTheme::Custom => {
@@ -1643,7 +1675,10 @@ impl App {
         match self.focus {
             Focus::Mode => {
                 self.device_state.mode = match self.device_state.mode {
-                    InputMode::Auto => InputMode::Manual,
+                    InputMode::Auto => {
+                        self.device_state.auto_level_known = true;
+                        InputMode::Manual
+                    }
                     InputMode::Manual => InputMode::Auto,
                 };
                 // The new mode's first control: its Auto Level rows, or Gain.
@@ -1810,11 +1845,13 @@ impl App {
                     ))
                 }
                 LedBehavior::Pulsing => {
-                    self.device_state.led_pulsing_theme =
-                        self.device_state.led_pulsing_theme.cycle_next();
-                    Some(DeviceAction::SetMv7LedPulsingTheme(
-                        self.device_state.led_pulsing_theme,
-                    ))
+                    // Unknown, it starts from the first one.
+                    let theme = self
+                        .device_state
+                        .led_pulsing_theme
+                        .map_or(LedPulsingTheme::Shure, |theme| theme.cycle_next());
+                    self.device_state.led_pulsing_theme = Some(theme);
+                    Some(DeviceAction::SetMv7LedPulsingTheme(theme))
                 }
             },
             // ── MV7 controls ──────────────────────────────────────────────────
@@ -1975,6 +2012,60 @@ impl App {
     }
 }
 
+/// A preset load that stopped partway (`App::load_cut_short`).
+#[derive(Debug)]
+pub struct LoadCutShort {
+    /// The settings shown before the load.
+    pub before: DeviceState,
+    /// Whether the Playback Level in `before` was read from the device.
+    pub playback_read: bool,
+    /// Whether Gain Lock was on right before this load, or before one it
+    /// retries that was to leave it on. After a retry `before` is older: the
+    /// lock may have been switched on since.
+    pub was_locked: bool,
+    /// Whether the load was to leave Gain Lock on: the preset saved it on, or
+    /// didn't save it and it was on before. It unlocks the device to write the
+    /// gain, so one that stops right there leaves it off.
+    pub locks_gain: bool,
+    /// Whether the preset itself saved Gain Lock. If not, loading it again
+    /// keeps the lock as it is now: off.
+    pub gain_lock_saved: bool,
+}
+
+impl LoadCutShort {
+    /// What to say once `now` was read from the device, `None` when the load
+    /// changed nothing. Each fits an 80-column status bar.
+    pub fn note(
+        &self,
+        now: &DeviceState,
+        playback_read: bool,
+        model: DeviceModel,
+    ) -> Option<String> {
+        let lock_lost = model.has_gain_lock() && self.was_locked && !now.mv6_gain_locked;
+        let changed = lock_lost
+            || settings_differ(
+                &self.before,
+                now,
+                self.playback_read && playback_read,
+                model,
+            );
+        if !changed {
+            return None;
+        }
+        let unlocked = model.has_gain_lock() && self.locks_gain && !now.mv6_gain_locked;
+        Some(match (unlocked, self.gain_lock_saved) {
+            (false, _) => format!("{PARTLY_LOADED}: load it again."),
+            (true, true) => format!("{PARTLY_LOADED}, and Gain Lock is off: load it again."),
+            (true, false) => {
+                format!("{PARTLY_LOADED}. Load it again, then turn Gain Lock on.")
+            }
+        })
+    }
+}
+
+/// A preset load that failed partway, before what to do about it.
+pub const PARTLY_LOADED: &str = "Preset may be only partly loaded";
+
 /// Status while the first readback waits for another shurectl
 /// (`App::waiting_for_device`).
 pub const WAITING_FOR_DEVICE: &str =
@@ -2108,26 +2199,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn info_tab_focus_moves_between_device_name_and_factory_reset() {
-        let mut app = App {
-            device_model: DeviceModel::Mv7Plus,
-            active_tab: Tab::Info,
-            focus: Focus::DeviceName,
-            ..App::default()
-        };
-        app.focus_next();
-        assert_eq!(app.focus, Focus::FactoryReset);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::DeviceName);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::FactoryReset);
-        app.device_model = DeviceModel::Mv6;
-        app.focus = Focus::DeviceName;
-        app.focus_next();
-        assert_eq!(app.focus, Focus::DeviceName, "the MV6 has no factory reset");
-    }
-
     /// The Info tab of `model`, its device on 1.2.0.6 and Shure's archive
     /// listing 1.3.0 for every compared model.
     fn info_with_update(model: DeviceModel) -> App {
@@ -2146,29 +2217,18 @@ mod tests {
     #[test]
     fn info_tab_firmware_row_is_a_focus_stop_only_with_an_update() {
         let mut app = info_with_update(DeviceModel::Mvx2uGen2);
-        assert_focus_cycle(
+        assert_focus_ring(
             &mut app,
-            &[
-                Focus::DeviceName,
-                Focus::Firmware,
-                Focus::FactoryReset,
-                Focus::DeviceName,
-            ],
+            &[Focus::DeviceName, Focus::Firmware, Focus::FactoryReset],
         );
         let mut mv6 = info_with_update(DeviceModel::Mv6);
-        assert_focus_cycle(
-            &mut mv6,
-            &[Focus::DeviceName, Focus::Firmware, Focus::DeviceName],
-        );
+        assert_focus_ring(&mut mv6, &[Focus::DeviceName, Focus::Firmware]);
         // Not compared: never a stop, whatever the archive says.
         let mut mv7 = info_with_update(DeviceModel::Mv7);
         mv7.reset_focus_for_tab();
         assert_eq!(mv7.focus_ring(), vec![Focus::FactoryReset]);
         app.latest_firmware = None;
-        assert_focus_cycle(
-            &mut app,
-            &[Focus::DeviceName, Focus::FactoryReset, Focus::DeviceName],
-        );
+        assert_focus_ring(&mut app, &[Focus::DeviceName, Focus::FactoryReset]);
     }
 
     /// Never read on this connection, or unplugged, the version shown is from
@@ -2204,213 +2264,168 @@ mod tests {
         assert!(!app.firmware_notice_visible);
     }
 
+    /// The order ↓ walks each tab's controls in, and ↑ back. It must match the
+    /// order they are drawn in.
     #[test]
-    fn eq_tab_focus_cycles_enable_band_select_enable_gain() {
-        let mut app = App {
-            active_tab: Tab::Eq,
-            focus: Focus::EqEnable,
-            eq_selected_band: 0,
-            ..App::default()
-        };
-
-        // Forward: EqEnable → EqBandSelect → EqBandEnable(0) → EqGain(0) → EqEnable
-        app.focus_next();
-        assert_eq!(app.focus, Focus::EqBandSelect);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::EqBandEnable(0));
-        app.focus_next();
-        assert_eq!(app.focus, Focus::EqGain(0));
-        app.focus_next();
-        assert_eq!(app.focus, Focus::EqEnable);
-
-        // Backward from EqEnable wraps to EqGain
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::EqGain(0));
-    }
-
-    #[test]
-    fn main_tab_manual_mode_focus_cycles_forward_and_back() {
-        // Manual: Mode → Mute → Gain → GainCheck → MonitorMix → Phantom → Lock → Mode
-        let forward = [
-            Focus::Mode,
-            Focus::Mute,
-            Focus::Gain,
-            Focus::GainCheck,
-            Focus::MonitorMix,
-            Focus::Phantom,
-            Focus::Lock,
-            Focus::Mode, // wrap
+    fn focus_walks_every_control_of_a_tab_in_order_and_wraps() {
+        use DeviceModel::*;
+        use Focus::*;
+        use InputMode::*;
+        let cases: [(DeviceModel, Tab, InputMode, &[Focus]); 16] = [
+            (
+                Mvx2u,
+                Tab::Main,
+                Manual,
+                &[Mode, Mute, Gain, GainCheck, MonitorMix, Phantom, Lock],
+            ),
+            (
+                Mvx2u,
+                Tab::Main,
+                Auto,
+                &[
+                    Mode,
+                    Mute,
+                    AutoPosition,
+                    AutoTone,
+                    AutoGain,
+                    MonitorMix,
+                    Phantom,
+                    Lock,
+                ],
+            ),
+            (
+                Mv6,
+                Tab::Main,
+                Manual,
+                &[
+                    Mode,
+                    Mute,
+                    Gain,
+                    GainLock,
+                    GainCheck,
+                    MonitorMix,
+                    PlaybackMix,
+                ],
+            ),
+            (Mv6, Tab::Main, Auto, &[Mode, Mute, MonitorMix, PlaybackMix]),
+            (
+                Mv6Gen2,
+                Tab::Main,
+                Manual,
+                &[
+                    Mode,
+                    Mute,
+                    Gain,
+                    GainLock,
+                    GainCheck,
+                    MonitorMix,
+                    PlaybackMix,
+                    MicPreset,
+                ],
+            ),
+            (
+                Mv6Gen2,
+                Tab::Main,
+                Auto,
+                &[
+                    Mode,
+                    Mute,
+                    AutoGain,
+                    AdaptationRate,
+                    MonitorMix,
+                    PlaybackMix,
+                    MicPreset,
+                ],
+            ),
+            (
+                Mv7,
+                Tab::Main,
+                Manual,
+                &[Mode, Mute, Gain, GainCheck, MonitorMix, Lock],
+            ),
+            (
+                Mv7,
+                Tab::Main,
+                Auto,
+                &[Mode, Mute, AutoPosition, AutoTone, MonitorMix, Lock],
+            ),
+            (
+                Mvx2u,
+                Tab::Eq,
+                Manual,
+                &[EqEnable, EqBandSelect, EqBandEnable(0), EqGain(0)],
+            ),
+            (Mvx2u, Tab::Dynamics, Manual, &[Limiter, Compressor, Hpf]),
+            (
+                Mv6,
+                Tab::Dynamics,
+                Manual,
+                &[Denoiser, PopperStopper, MuteBtnDisable, Hpf],
+            ),
+            (
+                Mvx2uGen2,
+                Tab::Dynamics,
+                Manual,
+                &[Limiter, Compressor, Denoiser, PopperStopper, Hpf],
+            ),
+            // Limiter and Compressor are hidden in Auto.
+            (
+                Mvx2uGen2,
+                Tab::Dynamics,
+                Auto,
+                &[Denoiser, PopperStopper, Hpf],
+            ),
+            (
+                Mv7Plus,
+                Tab::Dynamics,
+                Manual,
+                &[
+                    Limiter,
+                    Compressor,
+                    Denoiser,
+                    PopperStopper,
+                    MuteBtnDisable,
+                    Hpf,
+                ],
+            ),
+            (Mv7, Tab::Led, Manual, &[LedLiveMeter, LedNightMode]),
+            (
+                Mvx2u,
+                Tab::Presets,
+                Manual,
+                &[
+                    PresetName(0),
+                    PresetActions(0),
+                    PresetName(1),
+                    PresetActions(1),
+                    PresetName(2),
+                    PresetActions(2),
+                    PresetName(3),
+                    PresetActions(3),
+                ],
+            ),
         ];
-        let mut app = App {
-            active_tab: Tab::Main,
-            focus: Focus::Mode,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Manual;
-
-        for expected in &forward[1..] {
-            app.focus_next();
-            assert_eq!(app.focus, *expected);
+        for (model, tab, mode, ring) in cases {
+            let mut app = App {
+                device_model: model,
+                active_tab: tab,
+                ..App::default()
+            };
+            app.device_state.mode = mode;
+            assert_focus_ring(&mut app, ring);
         }
-
-        // Backward from Mode wraps to Lock
-        app.focus = Focus::Mode;
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::Lock);
-    }
-
-    #[test]
-    fn main_tab_auto_mode_focus_cycles_forward_and_back() {
-        // Auto: Mode → Mute → AutoPosition → AutoTone → AutoGain → MonitorMix → Phantom → Lock → Mode
-        let forward = [
-            Focus::Mode,
-            Focus::Mute,
-            Focus::AutoPosition,
-            Focus::AutoTone,
-            Focus::AutoGain,
-            Focus::MonitorMix,
-            Focus::Phantom,
-            Focus::Lock,
-            Focus::Mode, // wrap
-        ];
-        let mut app = App {
-            active_tab: Tab::Main,
-            focus: Focus::Mode,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Auto;
-
-        for expected in &forward[1..] {
-            app.focus_next();
-            assert_eq!(app.focus, *expected);
+        // The MV6 has no factory reset.
+        for (model, ring) in [
+            (Mv7Plus, &[DeviceName, FactoryReset][..]),
+            (Mv6, &[DeviceName]),
+        ] {
+            let mut app = App {
+                device_model: model,
+                active_tab: Tab::Info,
+                ..App::default()
+            };
+            assert_focus_ring(&mut app, ring);
         }
-
-        // Backward from Mode wraps to Lock
-        app.focus = Focus::Mode;
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::Lock);
-    }
-
-    #[test]
-    fn mv6_main_tab_manual_mode_focus_cycles_forward_and_back() {
-        // MV6 Manual: Mode → Mute → Gain → GainLock → GainCheck → MonitorMix → PlaybackMix → Mode
-        let forward = [
-            Focus::Mode,
-            Focus::Mute,
-            Focus::Gain,
-            Focus::GainLock,
-            Focus::GainCheck,
-            Focus::MonitorMix,
-            Focus::PlaybackMix,
-            Focus::Mode, // wrap
-        ];
-        let mut app = App {
-            device_model: DeviceModel::Mv6,
-            active_tab: Tab::Main,
-            focus: Focus::Mode,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Manual;
-
-        for expected in &forward[1..] {
-            app.focus_next();
-            assert_eq!(app.focus, *expected, "focus_next: expected {expected:?}");
-        }
-
-        // Backward from Mode wraps to PlaybackMix, then MonitorMix, GainCheck, GainLock
-        app.focus = Focus::Mode;
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::PlaybackMix);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::MonitorMix);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::GainCheck);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::GainLock);
-    }
-
-    #[test]
-    fn mv6_main_tab_auto_mode_focus_cycles_forward_and_back() {
-        // MV6 Auto: Mode → Mute → MonitorMix → PlaybackMix → Mode
-        let mut app = App {
-            device_model: DeviceModel::Mv6,
-            active_tab: Tab::Main,
-            focus: Focus::Mode,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Auto;
-
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Mute);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::MonitorMix);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::PlaybackMix);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Mode); // wrap
-
-        // Backward from Mode wraps to PlaybackMix, then MonitorMix
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::PlaybackMix);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::MonitorMix);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::Mute);
-    }
-
-    #[test]
-    fn mv6_gen2_auto_mode_focus_visits_its_auto_level_controls() {
-        // MV6 Gen 2 Auto: Mode → Mute → Target Level → Adaptation Rate → MonitorMix
-        // → PlaybackMix
-        let mut app = App {
-            device_model: DeviceModel::Mv6Gen2,
-            active_tab: Tab::Main,
-            focus: Focus::Mode,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Auto;
-        let order = [
-            Focus::Mute,
-            Focus::AutoGain,
-            Focus::AdaptationRate,
-            Focus::MonitorMix,
-            Focus::PlaybackMix,
-            Focus::MicPreset,
-            Focus::Mode,
-        ];
-        for expected in order {
-            app.focus_next();
-            assert_eq!(app.focus, expected);
-        }
-        for expected in order.iter().rev().skip(1) {
-            app.focus_prev();
-            assert_eq!(app.focus, *expected);
-        }
-
-        // Manual matches the MV6 (no Auto Level controls) plus Mic Preset.
-        app.device_state.mode = InputMode::Manual;
-        app.focus = Focus::Mode;
-        let order = [
-            Focus::Mute,
-            Focus::Gain,
-            Focus::GainLock,
-            Focus::GainCheck,
-            Focus::MonitorMix,
-            Focus::PlaybackMix,
-            Focus::MicPreset,
-            Focus::Mode,
-        ];
-        for expected in order {
-            app.focus_next();
-            assert_eq!(app.focus, expected);
-        }
-        app.focus_prev();
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::PlaybackMix);
-        assert!(matches!(
-            app.adjust_focused(1),
-            Some(DeviceAction::SetMv7PlaybackMix(1))
-        ));
     }
 
     #[test]
@@ -2518,117 +2533,31 @@ mod tests {
         assert!(!app.is_tab_locked(Tab::Eq));
     }
 
-    #[test]
-    fn dynamics_tab_focus_cycles_all_three_controls() {
-        let mut app = App {
-            active_tab: Tab::Dynamics,
-            focus: Focus::Limiter,
-            ..App::default()
-        };
-
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Compressor);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Hpf);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Limiter); // wrap
-
-        // Backwards
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::Hpf);
-    }
-
-    #[test]
-    fn presets_tab_focus_cycles_through_name_and_actions_rows() {
-        let mut app = App {
-            active_tab: Tab::Presets,
-            ..App::default()
-        };
-
-        // Walk forward through all slots: Name(0) → Actions(0) → Name(1) → ... → Actions(3) → Name(0)
-        app.focus = Focus::PresetName(0);
-        let expected_forward = [
-            Focus::PresetActions(0),
-            Focus::PresetName(1),
-            Focus::PresetActions(1),
-            Focus::PresetName(2),
-            Focus::PresetActions(2),
-            Focus::PresetName(3),
-            Focus::PresetActions(3),
-            Focus::PresetName(0), // wraps
-        ];
-        for expected in expected_forward {
-            app.focus_next();
-            assert_eq!(app.focus, expected, "focus_next mismatch");
-        }
-
-        // Walk backward: Actions(3) → Name(3) → Actions(2) → ... → Name(0) → Actions(3)
-        app.focus = Focus::PresetActions(3);
-        let expected_backward = [
-            Focus::PresetName(3),
-            Focus::PresetActions(2),
-            Focus::PresetName(2),
-            Focus::PresetActions(1),
-            Focus::PresetName(1),
-            Focus::PresetActions(0),
-            Focus::PresetName(0),
-            Focus::PresetActions(3), // wraps
-        ];
-        for expected in expected_backward {
-            app.focus_prev();
-            assert_eq!(app.focus, expected, "focus_prev mismatch");
-        }
-    }
-
     // ── adjust_focused ────────────────────────────────────────────────────────
 
+    /// 1 dB, or 1.5 dB on the MV7. A gain off the grid lands back on it.
     #[test]
-    fn adjust_gain_steps_one_db_and_snaps_off_grid_values() {
-        let mut app = App {
-            focus: Focus::Gain,
-            ..App::default()
-        };
-        // A device that reports a fractional gain lands back on the 1 dB grid.
-        app.device_state.gain_tenths = 283;
-
-        assert!(matches!(
-            app.adjust_focused(1),
-            Some(DeviceAction::SetGain(290))
-        ));
-        assert!(matches!(
-            app.adjust_focused(1),
-            Some(DeviceAction::SetGain(300))
-        ));
-        assert!(matches!(
-            app.adjust_focused(-1),
-            Some(DeviceAction::SetGain(290))
-        ));
-    }
-
-    #[test]
-    fn adjust_gain_on_mv7_uses_the_1_5_db_hardware_step() {
-        let mut app = App {
-            device_model: DeviceModel::Mv7,
-            focus: Focus::Gain,
-            ..App::default()
-        };
-        app.device_state.gain_tenths = 285;
-
-        assert!(matches!(
-            app.adjust_focused(1),
-            Some(DeviceAction::SetGain(300))
-        ));
-        assert!(matches!(
-            app.adjust_focused(-1),
-            Some(DeviceAction::SetGain(285))
-        ));
-        app.device_state.gain_tenths = 355;
-        assert!(matches!(
-            app.adjust_focused(1),
-            Some(DeviceAction::SetGain(360))
-        ));
-        assert!(app.adjust_focused(1).is_none());
-        assert_eq!(app.device_state.gain_tenths, 360);
+    fn adjust_gain_steps_on_each_models_grid() {
+        for (model, gain, delta, expected) in [
+            (DeviceModel::Mvx2u, 283, 1, 290),
+            (DeviceModel::Mvx2u, 290, 1, 300),
+            (DeviceModel::Mvx2u, 300, -1, 290),
+            (DeviceModel::Mv7, 285, 1, 300),
+            (DeviceModel::Mv7, 300, -1, 285),
+            (DeviceModel::Mv7, 355, 1, 360),
+        ] {
+            let mut app = App {
+                device_model: model,
+                focus: Focus::Gain,
+                ..App::default()
+            };
+            app.device_state.gain_tenths = gain;
+            let action = app.adjust_focused(delta);
+            assert!(
+                matches!(action, Some(DeviceAction::SetGain(set)) if set == expected),
+                "{model:?} {gain} {delta:+}: {action:?}"
+            );
+        }
     }
 
     #[test]
@@ -2877,7 +2806,7 @@ mod tests {
     }
 
     #[test]
-    fn adjust_monitor_mix_dispatches_set_monitor_mix_on_every_model() {
+    fn a_monitor_level_moves_by_one_percent_on_every_model() {
         for model in [
             DeviceModel::Mvx2u,
             DeviceModel::Mvx2uGen2,
@@ -2898,6 +2827,15 @@ mod tests {
                 matches!(action, Some(DeviceAction::SetMonitorMix(51))),
                 "{model:?}: {action:?}"
             );
+            if model.has_playback_mix() {
+                app.focus = Focus::PlaybackMix;
+                app.device_state.playback_mix = 50;
+                let action = app.adjust_focused(1);
+                assert!(
+                    matches!(action, Some(DeviceAction::SetMv7PlaybackMix(51))),
+                    "{model:?}: {action:?}"
+                );
+            }
         }
     }
 
@@ -2944,39 +2882,6 @@ mod tests {
     // ── toggle_focused ────────────────────────────────────────────────────────
 
     #[test]
-    fn toggle_mode_switches_state_and_moves_focus() {
-        let mut app = App {
-            focus: Focus::Mode,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Auto;
-
-        // Auto → Manual: focus jumps to Gain
-        let action = app.toggle_focused();
-        assert_eq!(app.device_state.mode, InputMode::Manual);
-        assert_eq!(app.focus, Focus::Gain, "Manual mode must focus Gain");
-        assert!(matches!(
-            action,
-            Some(DeviceAction::SetMode(InputMode::Manual))
-        ));
-
-        // Re-focus Mode to toggle back
-        app.focus = Focus::Mode;
-        // Manual → Auto: focus jumps to AutoPosition
-        let action = app.toggle_focused();
-        assert_eq!(app.device_state.mode, InputMode::Auto);
-        assert_eq!(
-            app.focus,
-            Focus::AutoPosition,
-            "Auto mode must focus AutoPosition"
-        );
-        assert!(matches!(
-            action,
-            Some(DeviceAction::SetMode(InputMode::Auto))
-        ));
-    }
-
-    #[test]
     fn toggle_non_toggleable_focus_returns_none() {
         let mut app = App::default();
         for focus in [
@@ -2997,154 +2902,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mv6_dynamics_tab_focus_cycles_all_four_controls() {
-        let mut app = App {
-            device_model: DeviceModel::Mv6,
-            active_tab: Tab::Dynamics,
-            focus: Focus::Denoiser,
-            ..App::default()
-        };
-
-        // Forward: Denoiser → PopperStopper → MuteBtnDisable → Hpf → Denoiser
-        app.focus_next();
-        assert_eq!(app.focus, Focus::PopperStopper);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::MuteBtnDisable);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Hpf);
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Denoiser); // wrap
-
-        // Backward: Denoiser → Hpf → MuteBtnDisable → PopperStopper → Denoiser
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::Hpf);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::MuteBtnDisable);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::PopperStopper);
-        app.focus_prev();
-        assert_eq!(app.focus, Focus::Denoiser); // wrap
-    }
-
-    /// Gen 2 Manual shows all five controls. The order must match the card order
-    /// in `draw_dynamics_tab()`.
-    #[test]
-    fn gen2_dynamics_tab_manual_focus_cycles_all_five_controls() {
-        let mut app = App {
-            device_model: DeviceModel::Mvx2uGen2,
-            active_tab: Tab::Dynamics,
-            focus: Focus::Limiter,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Manual;
-
-        // Forward: Limiter → Compressor → Denoiser → PopperStopper → Hpf → wrap
-        for expected in [
-            Focus::Compressor,
-            Focus::Denoiser,
-            Focus::PopperStopper,
-            Focus::Hpf,
-            Focus::Limiter,
-        ] {
+    /// Walks `ring` forward and back, past the wrap each way.
+    fn assert_focus_ring(app: &mut App, ring: &[Focus]) {
+        let place = format!(
+            "{:?} {:?} {:?}",
+            app.device_model, app.active_tab, app.device_state.mode
+        );
+        app.focus = ring[0];
+        for expected in ring.iter().cycle().skip(1).take(ring.len()) {
             app.focus_next();
-            assert_eq!(app.focus, expected, "focus_next: expected {expected:?}");
+            assert_eq!(app.focus, *expected, "{place}: focus_next");
         }
-
-        // Backward over the same cycle
-        for expected in [
-            Focus::Hpf,
-            Focus::PopperStopper,
-            Focus::Denoiser,
-            Focus::Compressor,
-            Focus::Limiter,
-        ] {
+        for expected in ring.iter().rev() {
             app.focus_prev();
-            assert_eq!(app.focus, expected, "focus_prev: expected {expected:?}");
-        }
-    }
-
-    /// Gen 2 Auto hides Limiter and Compressor, so focus must skip them entirely
-    /// rather than land on a control the tab does not draw.
-    #[test]
-    fn gen2_dynamics_tab_auto_focus_skips_limiter_and_compressor() {
-        let mut app = App {
-            device_model: DeviceModel::Mvx2uGen2,
-            active_tab: Tab::Dynamics,
-            focus: Focus::Denoiser,
-            ..App::default()
-        };
-        app.device_state.mode = InputMode::Auto;
-
-        for expected in [Focus::PopperStopper, Focus::Hpf, Focus::Denoiser] {
-            app.focus_next();
-            assert_eq!(app.focus, expected, "focus_next: expected {expected:?}");
-            assert_ne!(app.focus, Focus::Limiter);
-            assert_ne!(app.focus, Focus::Compressor);
-        }
-
-        for expected in [Focus::Hpf, Focus::PopperStopper, Focus::Denoiser] {
-            app.focus_prev();
-            assert_eq!(app.focus, expected, "focus_prev: expected {expected:?}");
-        }
-    }
-
-    /// MV7+ shows all six controls. The order must match the card order in
-    /// `draw_dynamics_tab()`.
-    #[test]
-    fn mv7plus_dynamics_tab_focus_cycles_all_six_controls() {
-        let mut app = App {
-            device_model: DeviceModel::Mv7Plus,
-            active_tab: Tab::Dynamics,
-            focus: Focus::Limiter,
-            ..App::default()
-        };
-
-        for expected in [
-            Focus::Compressor,
-            Focus::Denoiser,
-            Focus::PopperStopper,
-            Focus::MuteBtnDisable,
-            Focus::Hpf,
-            Focus::Limiter,
-        ] {
-            app.focus_next();
-            assert_eq!(app.focus, expected, "focus_next: expected {expected:?}");
-        }
-
-        for expected in [
-            Focus::Hpf,
-            Focus::MuteBtnDisable,
-            Focus::PopperStopper,
-            Focus::Denoiser,
-            Focus::Compressor,
-            Focus::Limiter,
-        ] {
-            app.focus_prev();
-            assert_eq!(app.focus, expected, "focus_prev: expected {expected:?}");
-        }
-    }
-
-    // ── MV7 ───────────────────────────────────────────────────────────────────
-
-    fn mv7_app(mode: InputMode) -> App {
-        let mut app = App {
-            device_model: DeviceModel::Mv7,
-            ..App::default()
-        };
-        app.device_state.mode = mode;
-        app
-    }
-
-    fn assert_focus_cycle(app: &mut App, cycle: &[Focus]) {
-        app.focus = cycle[0];
-        for expected in &cycle[1..] {
-            app.focus_next();
-            assert_eq!(app.focus, *expected, "focus_next");
-        }
-        for expected in cycle[..cycle.len() - 1].iter().rev() {
-            app.focus_prev();
-            assert_eq!(app.focus, *expected, "focus_prev");
+            assert_eq!(app.focus, *expected, "{place}: focus_prev");
         }
     }
 
@@ -3201,7 +2972,7 @@ mod tests {
         app.toggle_gain_check();
         app.device_state.muted = true;
         app.set_err("Device error: timed out.");
-        app.sample_gain_check(Instant::now());
+        app.sample_gain_check(Instant::now(), false, false);
         assert!(app.gain_check.is_none());
         assert!(app.status_is_error);
         assert_eq!(
@@ -3214,7 +2985,7 @@ mod tests {
         app.device_state.mode = InputMode::Auto;
         app.state_unread = true;
         app.set_err(STATE_UNREAD_HINT);
-        app.sample_gain_check(Instant::now());
+        app.sample_gain_check(Instant::now(), false, false);
         assert!(app.status_is_error);
         assert_eq!(
             app.status_message,
@@ -3225,12 +2996,13 @@ mod tests {
         app.device_state.mode = InputMode::Manual;
         app.gain_check = Some(GainCheck::Done(crate::gain_check::Outcome {
             loudest_x10: Some(-180),
+            gain_tenths: 240,
             advice: crate::gain_check::Advice::Change(300),
             own_input: true,
         }));
         app.set_ok("Gain → 24 dB");
         app.device_connected = false;
-        app.sample_gain_check(Instant::now());
+        app.sample_gain_check(Instant::now(), false, false);
         assert!(
             app.gain_check.is_none(),
             "a result closes when disconnected"
@@ -3274,13 +3046,13 @@ mod tests {
         let at = |ms| start + Duration::from_millis(ms);
 
         app.toggle_gain_check();
-        app.sample_gain_check(start);
+        app.sample_gain_check(start, false, false);
         {
             let mut window = app.peak_window.lock().expect("lock peak_window");
             window.push(at(400), 0);
             window.push(at(499), -10);
         }
-        app.sample_gain_check(at(500));
+        app.sample_gain_check(at(500), false, false);
         assert_eq!(
             app.gain_check_listening().and_then(|l| l.loudest_x10),
             None,
@@ -3290,7 +3062,7 @@ mod tests {
             let mut window = app.peak_window.lock().expect("lock peak_window");
             window.push(at(500), -224);
         }
-        app.sample_gain_check(at(600));
+        app.sample_gain_check(at(600), false, false);
         assert_eq!(
             app.gain_check_listening().and_then(|l| l.loudest_x10),
             Some(-224)
@@ -3298,12 +3070,12 @@ mod tests {
 
         // Changing gain restarts the check with a fresh 500 ms settle window.
         app.device_state.gain_tenths = 250;
-        app.sample_gain_check(at(1_000));
+        app.sample_gain_check(at(1_000), false, false);
         {
             let mut window = app.peak_window.lock().expect("lock peak_window");
             window.push(at(1_400), 0);
         }
-        app.sample_gain_check(at(1_500));
+        app.sample_gain_check(at(1_500), false, false);
         assert_eq!(
             app.gain_check_listening().and_then(|l| l.loudest_x10),
             None,
@@ -3312,58 +3084,12 @@ mod tests {
     }
 
     #[test]
-    fn mv7_main_manual_focus_cycle() {
-        let mut app = mv7_app(InputMode::Manual);
-        app.active_tab = Tab::Main;
-        assert_focus_cycle(
-            &mut app,
-            &[
-                Focus::Mode,
-                Focus::Mute,
-                Focus::Gain,
-                Focus::GainCheck,
-                Focus::MonitorMix,
-                Focus::Lock,
-                Focus::Mode,
-            ],
-        );
-    }
-
-    #[test]
-    fn mv7_main_auto_focus_cycle() {
-        let mut app = mv7_app(InputMode::Auto);
-        app.active_tab = Tab::Main;
-        assert_focus_cycle(
-            &mut app,
-            &[
-                Focus::Mode,
-                Focus::Mute,
-                Focus::AutoPosition,
-                Focus::AutoTone,
-                Focus::MonitorMix,
-                Focus::Lock,
-                Focus::Mode,
-            ],
-        );
-    }
-
-    #[test]
-    fn mv7_led_focus_cycle() {
-        let mut app = mv7_app(InputMode::Manual);
-        app.active_tab = Tab::Led;
-        assert_focus_cycle(
-            &mut app,
-            &[
-                Focus::LedLiveMeter,
-                Focus::LedNightMode,
-                Focus::LedLiveMeter,
-            ],
-        );
-    }
-
-    #[test]
     fn mv7_tabs_hide_reverb_and_show_led() {
-        let app = mv7_app(InputMode::Manual);
+        let mut app = App {
+            device_model: DeviceModel::Mv7,
+            ..App::default()
+        };
+        app.device_state.mode = InputMode::Manual;
         assert!(app.is_tab_hidden(Tab::Reverb));
         assert!(!app.is_tab_hidden(Tab::Led));
         for tab in [
@@ -3396,50 +3122,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mv7_switching_to_auto_focuses_mic_position() {
-        let mut app = mv7_app(InputMode::Manual);
-        app.focus = Focus::Mode;
-        assert!(matches!(
-            app.toggle_focused(),
-            Some(DeviceAction::SetMode(InputMode::Auto))
-        ));
-        assert_eq!(app.focus, Focus::AutoPosition);
-    }
-
     /// Every model focuses Gain on switching to Manual; the MV7+ used to jump to
-    /// Mute. A switch to an Auto Level with no rows of its own keeps focus on
-    /// Mode: on Mute, a second Enter meant to switch back unmuted the mic.
+    /// Mute. A switch to Auto focuses the first Auto Level row; a model with none
+    /// of its own keeps focus on Mode: on Mute, a second Enter meant to switch
+    /// back unmuted the mic.
     #[test]
     fn mode_toggle_focuses_gain_in_manual_and_never_mute() {
-        for model in [
-            DeviceModel::Mvx2uGen2,
-            DeviceModel::Mv6,
-            DeviceModel::Mv7Plus,
+        for (model, auto_focus) in [
+            (DeviceModel::Mvx2u, Focus::AutoPosition),
+            (DeviceModel::Mvx2uGen2, Focus::Mode),
+            (DeviceModel::Mv6, Focus::Mode),
+            (DeviceModel::Mv6Gen2, Focus::AutoGain),
+            (DeviceModel::Mv7, Focus::AutoPosition),
+            (DeviceModel::Mv7Plus, Focus::Mode),
         ] {
             let mut app = App {
                 device_model: model,
-                focus: Focus::Mode,
                 ..App::default()
             };
-            app.toggle_focused();
-            assert_eq!(app.device_state.mode, InputMode::Manual, "{model:?}");
-            assert_eq!(app.focus, Focus::Gain, "{model:?}");
-
             app.device_state.muted = true;
-            app.focus = Focus::Mode;
-            assert!(matches!(
-                app.toggle_focused(),
-                Some(DeviceAction::SetMode(InputMode::Auto))
-            ));
-            assert_eq!(app.focus, Focus::Mode, "{model:?}");
-            assert!(
-                matches!(
-                    app.toggle_focused(),
-                    Some(DeviceAction::SetMode(InputMode::Manual))
-                ),
-                "{model:?}: the second Enter switches back"
-            );
+            for (mode, focus) in [
+                (InputMode::Manual, Focus::Gain),
+                (InputMode::Auto, auto_focus),
+                (InputMode::Manual, Focus::Gain),
+            ] {
+                app.focus = Focus::Mode;
+                let action = app.toggle_focused();
+                assert!(
+                    matches!(action, Some(DeviceAction::SetMode(set)) if set == mode),
+                    "{model:?} to {mode:?}: {action:?}"
+                );
+                assert_eq!(app.device_state.mode, mode, "{model:?}");
+                assert_eq!(app.focus, focus, "{model:?} {mode:?}");
+            }
             assert!(app.device_state.muted, "{model:?}");
         }
     }
@@ -3513,7 +3228,7 @@ mod tests {
             focus: Focus::LedPulsingR,
             device_state: DeviceState {
                 led_behavior: LedBehavior::Pulsing,
-                led_pulsing_theme: LedPulsingTheme::Shure,
+                led_pulsing_theme: Some(LedPulsingTheme::Shure),
                 ..DeviceState::default()
             },
             ..App::default()

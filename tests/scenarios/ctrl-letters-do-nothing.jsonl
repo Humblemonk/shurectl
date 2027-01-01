@@ -1,0 +1,14 @@
+{"scenario": "ctrl-letters-do-nothing", "models": "all", "modes": ["fake", "demo"]}
+{"click_on": "Mute:"}
+{"key": "l", "mods": "ctrl"}
+{"key": "r", "mods": "ctrl"}
+{"expect": {"focus": "Mute", "no_packets": true}}
+{"click_on": "Presets"}
+{"key": "s", "mods": "ctrl"}
+{"expect": {"screen_not_contains": "Saved to"}}
+{"key": "s"}
+{"key": "Down"}
+{"key": "d", "mods": "ctrl"}
+{"expect": {"focus": "PresetActions(0)", "status": "Saved to"}}
+{"key": "d"}
+{"expect": {"status": "Deleted \"Preset 1\"."}}

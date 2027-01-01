@@ -1,0 +1,21 @@
+{"scenario": "mv7-mute-read-says-partly-loaded", "models": ["mv7"], "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"device": {"gain_tenths": 300}}
+{"tick": 1000}
+{"click_on": "Dynamics"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"state": {"gain_tenths": 300, "compressor": "Light"}}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"device": {"fail_after": 13}}
+{"key": "Enter"}
+{"expect": {"connected": false, "status": "Preset may be only partly loaded. Device error: "}}
+{"device": {"unanswered_line": "inputGain"}}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Couldn't read the settings. Press r to retry."}}
+{"device": {"unanswered_line": "micMute on"}}
+{"key": "Enter"}
+{"expect": {"status_is_error": true, "status": "Preset may be only partly loaded: load it again. Device error: No reply from the MV7 to \"micMute on\"", "state": {"muted": false}}}

@@ -41,15 +41,29 @@ struct Scenario {
     lines: Vec<(usize, String)>,
 }
 
-fn string_list(value: &Value, all: &[&str]) -> Vec<String> {
-    match value {
+/// The header's `models` or `modes`: all of them when left out or `"all"`. A
+/// name that isn't one of `all`, or an empty list, would quietly never run.
+fn string_list(value: &Value, all: &[&str], path: &Path) -> Vec<String> {
+    let names: Vec<String> = match value {
+        Value::Null => return all.iter().map(|s| s.to_string()).collect(),
+        Value::String(every) if every == "all" => {
+            return all.iter().map(|s| s.to_string()).collect();
+        }
         Value::Array(items) => items
             .iter()
-            .filter_map(Value::as_str)
-            .map(String::from)
+            .map(|item| item.as_str().unwrap_or_default().to_string())
             .collect(),
-        _ => all.iter().map(|s| s.to_string()).collect(),
+        other => panic!("{}: {other} isn't \"all\" or a list", path.display()),
+    };
+    assert!(!names.is_empty(), "{}: an empty list", path.display());
+    for name in &names {
+        assert!(
+            all.contains(&name.as_str()),
+            "{}: unknown name {name:?}, expected one of {all:?}",
+            path.display()
+        );
     }
+    names
 }
 
 fn load_scenarios() -> Vec<Scenario> {
@@ -76,14 +90,7 @@ fn load_scenarios() -> Vec<Scenario> {
                 .as_str()
                 .unwrap_or_else(|| panic!("{}: the header needs \"scenario\"", path.display()))
                 .to_string();
-            let models = string_list(&parsed["models"], &MODELS);
-            for model in &models {
-                assert!(
-                    MODELS.contains(&model.as_str()),
-                    "{}: unknown model {model}",
-                    path.display()
-                );
-            }
+            let models = string_list(&parsed["models"], &MODELS, path);
             let lines: Vec<(usize, String)> = lines.collect();
             assert!(
                 lines.iter().any(|(_, line)| line.contains("\"expect\"")),
@@ -94,7 +101,7 @@ fn load_scenarios() -> Vec<Scenario> {
                 name,
                 header,
                 models,
-                modes: string_list(&parsed["modes"], &MODES),
+                modes: string_list(&parsed["modes"], &MODES, path),
                 known_bug: parsed["known_bug"].as_str().map(String::from),
                 lines,
             }
@@ -202,7 +209,14 @@ fn scenarios() {
                 let session = session.get_or_insert_with(|| Session::start(model, mode));
                 runs += 1;
                 session.send(r#"{"reset": true}"#);
-                session.send(&scenario.header);
+                let header = session.send(&scenario.header);
+                assert_eq!(
+                    header["ok"],
+                    Value::Bool(true),
+                    "{}: bad header: {}",
+                    scenario.name,
+                    header["errors"]
+                );
                 let mut failed_expectation = false;
                 for (number, line) in &scenario.lines {
                     let reply = session.send(line);

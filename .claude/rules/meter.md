@@ -15,9 +15,10 @@ Flow: cpal callback → `peak_dbfs_x10()` → `peak_window` → read by `ui.rs` 
 
 - `RollingWindow::max(now)` ignores expired entries, so a stalled stream reads as no data
   rather than freezing on its last value.
-- **Which input:** `start_meter()` picks the connected device's own input when exactly one
-  input matches its `InputTarget` (`matching_input()`): the USB serial in the input's ID or
-  name, else the USB product string in its name. Otherwise, or on plain ALSA, it uses the
+- **Which input:** `start_meter()` picks the connected device's own input when exactly one input
+  matches its `InputTarget` (`matching_input()`): the USB serial in the input's ID or name, else
+  the USB product string in its name, unless a second device of the model is connected, whose
+  input that name could be (`distinct_product()`). Otherwise, or on plain ALSA, it uses the
   system default input. The Info tab's Meter Input row says which (`App::meter_input`).
 - **Linux:** cpal's `pulseaudio` feature makes `default_host()` PipeWire or PulseAudio when
   one runs. Their input IDs hold the USB serial with spaces and `#` as `_`, and the
@@ -39,7 +40,10 @@ Flow: cpal callback → `peak_dbfs_x10()` → `peak_window` → read by `ui.rs` 
   (`App::meter_restart_pending`). A restart waits while a gain check listens, so one check
   never hears two inputs. `r` replaces the handle only when its readback fails; a successful
   `r` asks for the meter again only while it isn't on the device's own input (on "System
-  default input", or unavailable), for an input that came up after the device did. The meter
+  default input", or unavailable), for an input that came up after the device did, or when
+  nothing came in for 3 s (`App::meter_is_silent()`): a running stream reads silence as
+  -60 dBFS, so that one ended, as cpal's Pulse host does when the audio server restarts
+  (read in cpal 0.18.2; `r` after a real restart is unconfirmed). The meter
   doesn't start at all when the first readback finds the device gone. If the matched input
   or the 20 ms period fails to open, `start_meter()` tries the default period, then the
   default input. Both `r` finding a late input and that fallback order are unconfirmed on
@@ -51,8 +55,17 @@ Flow: cpal callback → `peak_dbfs_x10()` → `peak_window` → read by `ui.rs` 
   hand, as the live poll noticed every unplug first. Re-tested after 2.15.0 (MVX2U
   Gen 2, 2026-10-31): unplugged, `---` and no Meter Input row; replugged, reading again and
   the row back with no key; `r` kept it reading; a gain check gave a result.
-- `start_meter()` returns `MeterStatus`. The caller must keep the `Stream` in
-  `MeterStatus::Running` alive; dropping it stops capture.
+- **Its own thread:** cpal's Pulse host waits without a timeout for an input's first audio
+  (`play()`, read in cpal 0.18.2), so an input that is listed but sends none would hang the
+  caller. Reproduced 2026-12-31 with a fake Pulse server and a PipeWire source that no longer
+  opened; never seen on a real mic. So `Meter::spawn()` runs `start_meter()` on a thread that
+  owns the stream and stops it when the `Meter` is dropped; `show_meter_news()` in `main.rs`
+  shows how the start went, and says "Meter unavailable" after 3 s. A restart waits up to 0.5 s
+  for the thread before it to close its stream, as plain ALSA may let only one open an input,
+  and one replaced while it waits never opens it. A failed or stalled start ends a listening
+  gain check. Never call `start_meter()` or drop a cpal stream on the main thread
+- Each start gets a new `PeakWindow` (`clear_peak_window()`), as the old stream may still push
+  into the old one
 - The meter does not start in demo mode.
 - The gain check (`gain_check.rs`) samples the `short` window from `step()`; a 0.3 s window
   read every ≤100 ms tick misses no peak. It only reads `peak_window`.

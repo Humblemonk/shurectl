@@ -1,0 +1,16 @@
+{"scenario": "held-enter-confirms-nothing", "models": ["mvx2u-gen2", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"click_on": "Info"}
+{"key": "Down"}
+{"expect": {"focus": "FactoryReset"}}
+{"key": "Enter", "repeat": 20}
+{"expect": {"no_packets": true, "confirming_factory_reset": true}}
+{"key": "Esc"}
+{"expect": {"no_packets": true, "confirming_factory_reset": false}}
+{"click_on": "Presets"}
+{"key": "s"}
+{"key": "Down"}
+{"expect": {"focus": "PresetActions(0)"}}
+{"key": "Enter", "repeat": 20}
+{"expect": {"no_packets": true, "confirming_preset_load": 0}}
+{"key": "Enter"}
+{"expect": {"set": "GAIN", "confirming_preset_load": null, "status": "Loaded \"Preset 1\"."}}

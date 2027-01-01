@@ -19,8 +19,8 @@
 //! arrived recently, or the stream could not be opened.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, FromSample, SizedSample, Stream, StreamConfig};
@@ -118,11 +118,6 @@ impl PeakWindow {
         self.short.push(now, value);
         self.long.push(now, value);
     }
-
-    /// Forget every reading, so a stopped meter shows none at once.
-    pub fn clear(&mut self) {
-        *self = Self::new();
-    }
 }
 
 impl Default for PeakWindow {
@@ -134,7 +129,7 @@ impl Default for PeakWindow {
 // ── MeterStatus ───────────────────────────────────────────────────────────────
 
 /// What `start_meter()` returns: the running stream, or why it couldn't start.
-pub enum MeterStatus {
+enum MeterStatus {
     /// Stream is running on this input; reads come via the shared `PeakWindow`.
     Running(Stream, MeterInput),
     /// cpal could not open a capture stream; message is shown in the UI.
@@ -152,7 +147,7 @@ pub enum MeterInput {
 
 /// What identifies the connected device among the system's inputs.
 #[derive(Debug, Default)]
-pub struct InputTarget<'a> {
+struct InputTarget<'a> {
     /// The USB serial number. PipeWire and PulseAudio put it in the input's
     /// ID (seen 2026-10-31 on the MVX2U Gen 2 under PipeWire).
     pub usb_serial: Option<&'a str>,
@@ -169,6 +164,125 @@ const MIN_SERIAL_LEN: usize = 6;
 /// as long as the meter's whole 0.3 s bar window.
 const PULSE_CALLBACK_HZ: u32 = 50;
 
+// ── Meter ─────────────────────────────────────────────────────────────────────
+
+/// How long a start may take before `Meter::poll()` says it is stalled.
+const START_STALLED: Duration = Duration::from_secs(3);
+
+/// How long a new start waits for the `Meter` before it to let go of its input.
+const STOP_WAIT: Duration = Duration::from_millis(500);
+
+/// The level meter on a thread of its own, which opens the stream and keeps
+/// it until this is dropped. cpal's PulseAudio host waits without a timeout
+/// for an input's first audio (`play()`, read in 0.18.2), so an input that
+/// is listed but sends none would freeze the TUI. Such a thread is left behind
+/// until audio comes or shurectl exits.
+pub struct Meter {
+    /// How the start went, sent once.
+    started: mpsc::Receiver<Result<MeterInput, String>>,
+    /// Dropped with this, which tells the thread to stop the stream.
+    _stop: mpsc::Sender<()>,
+    /// Disconnected once the thread has stopped its stream and ended.
+    ended: mpsc::Receiver<()>,
+    /// When the start began; `None` once its outcome or stall was reported.
+    begun: Option<Instant>,
+}
+
+/// News from `Meter::poll()`, each reported once.
+#[derive(Debug, PartialEq)]
+pub enum MeterNews {
+    Started(MeterInput),
+    Failed(String),
+    /// No answer for `START_STALLED`. It can still start later.
+    Stalled,
+}
+
+impl Meter {
+    /// Start the meter on the input `start_meter()` picks for this device, once
+    /// `previous` has stopped: plain ALSA may let only one open an input.
+    pub fn spawn(
+        previous: Option<Self>,
+        peak_window: Arc<Mutex<PeakWindow>>,
+        usb_serial: Option<String>,
+        product: Option<String>,
+    ) -> Self {
+        Self::spawn_with(previous, move || {
+            let target = InputTarget {
+                usb_serial: usb_serial.as_deref(),
+                product: product.as_deref(),
+            };
+            start_meter(peak_window, &target)
+        })
+    }
+
+    fn spawn_with(
+        previous: Option<Self>,
+        start: impl FnOnce() -> MeterStatus + Send + 'static,
+    ) -> Self {
+        // Drops its `_stop`.
+        let previous = previous.map(|meter| meter.ended);
+        let (started_tx, started) = mpsc::channel();
+        let (stop, stopped) = mpsc::channel();
+        let (ended_tx, ended) = mpsc::channel();
+        // An error drops `started_tx`, which `poll()` reports as a failure.
+        let _ = std::thread::Builder::new()
+            .name("meter".to_string())
+            .spawn(move || {
+                // Nothing is sent on these two: `recv` returns when the other
+                // end drops.
+                if let Some(ended) = previous {
+                    let _ = ended.recv_timeout(STOP_WAIT);
+                }
+                // Replaced by another start meanwhile.
+                if stopped.try_recv() == Err(mpsc::TryRecvError::Disconnected) {
+                    return;
+                }
+                match start() {
+                    MeterStatus::Running(stream, input) => {
+                        if started_tx.send(Ok(input)).is_ok() {
+                            let _ = stopped.recv();
+                        }
+                        drop(stream);
+                    }
+                    MeterStatus::Failed(e) => {
+                        let _ = started_tx.send(Err(e));
+                    }
+                }
+                drop(ended_tx);
+            });
+        Self {
+            started,
+            _stop: stop,
+            ended,
+            begun: Some(Instant::now()),
+        }
+    }
+
+    /// What happened since the last call, without waiting.
+    pub fn poll(&mut self, now: Instant) -> Option<MeterNews> {
+        match self.started.try_recv() {
+            Ok(outcome) => {
+                self.begun = None;
+                Some(match outcome {
+                    Ok(input) => MeterNews::Started(input),
+                    Err(e) => MeterNews::Failed(e),
+                })
+            }
+            Err(mpsc::TryRecvError::Disconnected) => self
+                .begun
+                .take()
+                .map(|_| MeterNews::Failed("its thread ended".to_string())),
+            Err(mpsc::TryRecvError::Empty) => {
+                let begun = self.begun?;
+                (now.saturating_duration_since(begun) >= START_STALLED).then(|| {
+                    self.begun = None;
+                    MeterNews::Stalled
+                })
+            }
+        }
+    }
+}
+
 // ── start_meter ───────────────────────────────────────────────────────────────
 
 /// Start the capture stream on `target`'s own input, or on the system
@@ -182,7 +296,7 @@ const PULSE_CALLBACK_HZ: u32 = 50;
 /// Returns `MeterStatus::Running(stream, input)` on success. The caller
 /// **must** keep the returned `Stream` alive for as long as metering is
 /// desired — dropping it stops the audio capture.
-pub fn start_meter(peak_window: Arc<Mutex<PeakWindow>>, target: &InputTarget) -> MeterStatus {
+fn start_meter(peak_window: Arc<Mutex<PeakWindow>>, target: &InputTarget) -> MeterStatus {
     // cpal probes JACK, OSS, dmix, and dsnoop during host/device enumeration.
     // These C libraries print directly to stderr when their backends are
     // unavailable — there is no way to intercept them from Rust. We suppress
@@ -413,16 +527,36 @@ fn is_pulse(_host: &cpal::Host) -> bool {
 /// so the non-unix impl is a no-op that keeps `start_meter()` unconditional.
 ///
 /// Safety (unix): `dup` / `dup2` / `open` are async-signal-safe and do not
-/// interact with Rust's I/O machinery. We never write to stderr ourselves
-/// inside the suppression window, so there is no risk of losing our own output.
+/// interact with Rust's I/O machinery. The meter thread doesn't write to stderr
+/// inside the suppression window; an error the main thread prints in that
+/// moment would be lost.
 struct StderrSuppressor {
     #[cfg(unix)]
     saved_fd: i32,
+    /// One meter thread at a time: a second one would save the first one's
+    /// `/dev/null` as stderr, and put that back last.
+    #[cfg(unix)]
+    _turn: Option<std::sync::MutexGuard<'static, ()>>,
 }
+
+#[cfg(unix)]
+static STDERR_TURN: Mutex<()> = Mutex::new(());
 
 #[cfg(unix)]
 impl StderrSuppressor {
     fn new() -> Self {
+        // Taken only while another start still probes, stuck on a sound server
+        // that doesn't answer: stderr is silenced already, so don't wait.
+        let turn = match STDERR_TURN.try_lock() {
+            Ok(turn) => turn,
+            Err(std::sync::TryLockError::Poisoned(turn)) => turn.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Self {
+                    saved_fd: -1,
+                    _turn: None,
+                };
+            }
+        };
         // SAFETY: dup(2) duplicates the stderr fd; we check for failure.
         let saved_fd = unsafe { libc::dup(2) };
         if saved_fd >= 0 {
@@ -433,7 +567,10 @@ impl StderrSuppressor {
                 unsafe { libc::close(devnull) };
             }
         }
-        Self { saved_fd }
+        Self {
+            saved_fd,
+            _turn: Some(turn),
+        }
     }
 }
 
@@ -633,16 +770,6 @@ mod tests {
     // ── RollingWindow ─────────────────────────────────────────────────────────
 
     #[test]
-    fn rolling_window_returns_max_of_recent_samples() {
-        let mut w = RollingWindow::new(1.0);
-        let t = Instant::now();
-        w.push(t, -300);
-        w.push(t, -100);
-        w.push(t, -200);
-        assert_eq!(w.max(Instant::now()), Some(-100));
-    }
-
-    #[test]
     fn rolling_window_boundary_sample_is_kept() {
         // A sample exactly at the boundary (0.9 s ago in a 1.0 s window) must
         // not be evicted.
@@ -661,6 +788,60 @@ mod tests {
     }
 
     // ── PeakWindow ────────────────────────────────────────────────────────────
+
+    /// A start that never returns is reported once, without blocking the
+    /// caller; a failure is passed on, also when it comes after that.
+    #[test]
+    fn a_stalled_meter_start_blocks_nothing() {
+        let (release, wait) = mpsc::channel::<()>();
+        let mut meter = Meter::spawn_with(None, move || {
+            let _ = wait.recv();
+            MeterStatus::Failed("late".to_string())
+        });
+        let now = Instant::now();
+        assert_eq!(meter.poll(now), None);
+        assert_eq!(meter.poll(now + START_STALLED), Some(MeterNews::Stalled));
+        assert_eq!(meter.poll(now + START_STALLED * 2), None);
+
+        drop(release);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let news = loop {
+            match meter.poll(now) {
+                None if Instant::now() < deadline => std::thread::yield_now(),
+                news => break news,
+            }
+        };
+        assert_eq!(news, Some(MeterNews::Failed("late".to_string())));
+        assert_eq!(meter.poll(now + START_STALLED * 3), None);
+    }
+
+    /// A restart opens the input only once the meter before it let go of it.
+    #[test]
+    fn a_new_meter_waits_for_the_one_before() {
+        let (tx, order) = mpsc::channel();
+        let (replaced_tx, last_tx) = (tx.clone(), tx.clone());
+        let (begun_tx, begun) = mpsc::channel();
+        let first = Meter::spawn_with(None, move || {
+            let _ = begun_tx.send(());
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = tx.send("first ends");
+            MeterStatus::Failed(String::new())
+        });
+        begun.recv().expect("the first one starts");
+        // Replaced while it waits, so it never opens the input.
+        let replaced = Meter::spawn_with(Some(first), move || {
+            let _ = replaced_tx.send("replaced starts");
+            MeterStatus::Failed(String::new())
+        });
+        let _last = Meter::spawn_with(Some(replaced), move || {
+            let _ = last_tx.send("last starts");
+            MeterStatus::Failed(String::new())
+        });
+        assert_eq!(
+            order.iter().collect::<Vec<_>>(),
+            ["first ends", "last starts"]
+        );
+    }
 
     #[test]
     fn peak_window_short_evicts_before_long() {

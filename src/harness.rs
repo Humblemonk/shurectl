@@ -99,6 +99,13 @@ struct Outcome {
     result: Option<Value>,
 }
 
+/// A scenario being recorded.
+struct Recording {
+    /// The terminal's size when it started, for the scenario's header.
+    size: (u16, u16),
+    lines: Vec<String>,
+}
+
 pub struct Harness {
     model: DeviceModel,
     fake: Option<FakeDevice>,
@@ -121,7 +128,7 @@ pub struct Harness {
     /// Packet log length at the previous reply and the previous `expect` line.
     reply_cursor: usize,
     expect_cursor: usize,
-    recording: Option<Vec<String>>,
+    recording: Option<Recording>,
     preset_dir: TempDir,
 }
 
@@ -143,7 +150,7 @@ impl Harness {
         load_initial_state(&mut app, device.as_ref());
         let preset_dir = TempDir::new()?;
         presets::set_dir_override(Some(preset_dir.0.clone()));
-        (app.presets, app.preset_unreadable) = presets::load_all_presets();
+        (app.presets, app.preset_problems) = presets::load_all_presets();
         let mut harness = Self {
             model,
             reply_cursor: fake.as_ref().map_or(0, FakeDevice::log_len),
@@ -328,7 +335,7 @@ impl Harness {
         if let Some(recording) = &mut self.recording
             && !line.contains_key("scenario")
         {
-            recording.push(raw.trim().to_string());
+            recording.lines.push(raw.trim().to_string());
         }
         Ok(())
     }
@@ -346,8 +353,25 @@ impl Harness {
                 if !(1..=MAX_REPEAT).contains(&repeat) {
                     bail!("\"repeat\" is 1 to {MAX_REPEAT}");
                 }
+                // Each line is a press of its own, its repeats a held key.
+                self.loop_state.last_enter = None;
                 for _ in 0..repeat {
                     self.event(Event::Key(KeyEvent::new(code, mods)))?;
+                }
+                // An Enter that stood alone confirms a prompt, as it does in
+                // the real loop a moment later.
+                if self.loop_state.confirm_due.is_some() {
+                    self.loop_state.confirm_due = Some(self.now);
+                    step(
+                        &mut self.app,
+                        &mut self.device,
+                        &self.hits,
+                        self.fits,
+                        None,
+                        self.now,
+                        &mut self.loop_state,
+                    );
+                    self.draw()?;
                 }
                 Ok(())
             }
@@ -454,6 +478,10 @@ impl Harness {
                     match name.as_str() {
                         "drop_acks" => fake.faults_mut(|f| f.drop_acks = count),
                         "extra_acks" => fake.faults_mut(|f| f.extra_acks = count),
+                        "fail_after" => match amount.as_u64() {
+                            Some(_) => fake.faults_mut(|f| f.fail_after = Some(count)),
+                            None => bail!("\"fail_after\" takes a number of packets"),
+                        },
                         "refuse" => fake.faults_mut(|f| f.refuse = count),
                         "refuse_writes" => fake.faults_mut(|f| f.refuse_writes = count),
                         "busy" => match amount {
@@ -549,7 +577,7 @@ impl Harness {
                 std::fs::copy(&path, self.preset_dir.0.join(name))?;
             }
         }
-        (self.app.presets, self.app.preset_unreadable) = presets::load_all_presets();
+        (self.app.presets, self.app.preset_problems) = presets::load_all_presets();
         self.draw()
     }
 
@@ -561,20 +589,29 @@ impl Harness {
     ) -> Result<()> {
         match record.as_str() {
             Some("start") => {
-                self.recording = Some(Vec::new());
+                // The runner replays it from a fresh session, so it records
+                // from one too, at the size this one has.
+                let area = self.buffer().area;
+                *self = Self::new(self.model, self.fake.is_some())?;
+                self.resize(&json!([area.width, area.height]))?;
+                self.recording = Some(Recording {
+                    size: (area.width, area.height),
+                    lines: Vec::new(),
+                });
+                outcome.result = Some(json!({ "recording": "from a fresh session" }));
                 Ok(())
             }
             Some("save") => {
-                let lines = self.recording.take().ok_or_else(|| {
+                let recording = self.recording.take().ok_or_else(|| {
                     anyhow!("not recording; send {{\"record\": \"start\"}} first")
                 })?;
                 let path = line
                     .get("as")
                     .and_then(Value::as_str)
                     .ok_or_else(|| anyhow!("\"record\": \"save\" needs \"as\": a .jsonl path"))?;
-                let saved = self.save_scenario(Path::new(path), line.get("models"), &lines)?;
+                let saved = self.save_scenario(Path::new(path), line.get("models"), &recording)?;
                 outcome.result = Some(json!({ "saved": saved }));
-                if !lines.iter().any(|l| l.contains("\"expect\"")) {
+                if !recording.lines.iter().any(|l| l.contains("\"expect\"")) {
                     outcome.errors.push(
                         "saved, but the runner refuses a scenario with no expect line".into(),
                     );
@@ -589,7 +626,7 @@ impl Harness {
         &self,
         path: &Path,
         models: Option<&Value>,
-        lines: &[String],
+        recording: &Recording,
     ) -> Result<String> {
         if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
             bail!("scenario files end in .jsonl");
@@ -601,11 +638,10 @@ impl Harness {
         let models = models
             .cloned()
             .unwrap_or_else(|| json!([model_name(self.model)]));
-        let area = self.buffer().area;
-        let header =
-            json!({ "scenario": name, "models": models, "size": [area.width, area.height] });
+        let (width, height) = recording.size;
+        let header = json!({ "scenario": name, "models": models, "size": [width, height] });
         let mut text = format!("{header}\n");
-        for line in lines {
+        for line in &recording.lines {
             text.push_str(line);
             text.push('\n');
         }
@@ -1165,6 +1201,7 @@ pub fn state_json(state: &DeviceState) -> Value {
         mode,
         auto_position,
         auto_tone,
+        auto_level_known,
         auto_gain,
         muted,
         phantom_power,
@@ -1212,6 +1249,7 @@ pub fn state_json(state: &DeviceState) -> Value {
         ("mode", debug(mode)),
         ("auto_position", debug(auto_position)),
         ("auto_tone", debug(auto_tone)),
+        ("auto_level_known", json!(auto_level_known)),
         ("auto_gain", debug(auto_gain)),
         ("muted", json!(muted)),
         ("phantom_power", json!(phantom_power)),
@@ -1246,7 +1284,10 @@ pub fn state_json(state: &DeviceState) -> Value {
         ("led_brightness", debug(led_brightness)),
         ("led_live_theme", debug(led_live_theme)),
         ("led_solid_theme", debug(led_solid_theme)),
-        ("led_pulsing_theme", debug(led_pulsing_theme)),
+        (
+            "led_pulsing_theme",
+            json!(led_pulsing_theme.as_ref().map(|theme| format!("{theme:?}"))),
+        ),
         ("led_solid_rgb", json!(led_solid_rgb)),
         ("led_pulsing_rgb", json!(led_pulsing_rgb)),
         ("led_live_edge_rgb", json!(led_live_edge_rgb)),
@@ -1341,6 +1382,353 @@ mod tests {
         );
         assert_ok(&replies);
         assert!(replies[2]["skipped"].to_string().contains("set"));
+    }
+
+    /// A preset folder that can't be opened isn't four unreadable files: the
+    /// cards name the folder, nothing offers to delete a file, and `s` says why
+    /// it can't save, then works once the folder does.
+    #[cfg(unix)]
+    #[test]
+    fn a_preset_folder_that_cant_be_opened_offers_no_delete() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
+        let dir = harness.preset_dir.0.clone();
+        let allow = |mode| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        allow(0o000);
+        if std::fs::read_dir(&dir).is_ok() {
+            // Root opens it anyway.
+            allow(0o700);
+            return;
+        }
+        let refused = run(
+            &mut harness,
+            &[
+                r#"{"click_on": "Presets"}"#,
+                r#"{"expect": {"screen_contains": ["Not available", "The preset folder can't be used: Permission denied"], "screen_not_contains": ["Unreadable", "Delete"]}}"#,
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "Permission denied", "status_is_error": true, "screen_not_contains": "Press d"}}"#,
+                r#"{"key": "Down"}"#,
+                r#"{"key": "d"}"#,
+                r#"{"expect": {"status": "Permission denied", "screen_contains": "Not available"}}"#,
+            ],
+        );
+        allow(0o700);
+        assert_ok(&refused);
+        // No file was ever there, so the first `s` saves.
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "Saved to \"Preset 1\".", "screen_contains": "Empty", "screen_not_contains": "Not available"}}"#,
+            ],
+        ));
+    }
+
+    /// A saved scenario replays as it was recorded: from a fresh session, at
+    /// the size the recording started at.
+    #[test]
+    fn a_recording_starts_fresh_and_keeps_its_first_size() {
+        let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
+        let path = harness.preset_dir.0.with_extension("jsonl");
+        let save = json!({ "record": "save", "as": path }).to_string();
+        let replies = run(
+            &mut harness,
+            &[
+                r#"{"key": "Down"}"#,
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"state": {"muted": true}}}"#,
+                r#"{"resize": [100, 30]}"#,
+                r#"{"record": "start"}"#,
+                r#"{"expect": {"state": {"muted": false}, "no_packets": true, "focus": "Mode"}}"#,
+                r#"{"resize": [80, 24]}"#,
+                &save,
+            ],
+        );
+        let text = std::fs::read_to_string(&path).expect("saved");
+        std::fs::remove_file(&path).expect("remove");
+        assert_ok(&replies);
+        let header: Value =
+            serde_json::from_str(text.lines().next().expect("header")).expect("JSON");
+        assert_eq!(header["size"], json!([100, 30]));
+        assert_eq!(text.lines().count(), 3, "{text}");
+    }
+
+    /// A preset file edited while the TUI runs: the load box and the load use
+    /// the new values, a rename and `s` keep what the file holds, and one that
+    /// no longer parses is neither loaded nor saved over.
+    #[test]
+    fn preset_files_edited_while_running_are_read_again() {
+        let mut harness = Harness::new(DeviceModel::Mv6Gen2, true).expect("harness");
+        let path = harness.preset_dir.0.join("preset_1.toml");
+        let read = || std::fs::read_to_string(&path).expect("preset file");
+        let edit = |from: &str, to: &str| {
+            let text = read();
+            assert!(text.contains(from), "{text}");
+            std::fs::write(&path, text.replace(from, to)).expect("edit");
+        };
+        assert_ok(&run(
+            &mut harness,
+            &[r#"{"click_on": "Presets"}"#, r#"{"key": "s"}"#],
+        ));
+
+        // Edited with the tab open: a rename keeps the edit.
+        edit("gain_db = 24.0", "gain_db = 12.0");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "Enter"}"#,
+                r#"{"type": "x"}"#,
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"status": "Renamed to \"Preset 1x\"."}}"#,
+            ],
+        ));
+        assert!(read().contains("gain_db = 12.0"), "{}", read());
+
+        // The box lists, and the load sends, the file's values.
+        edit("gain_db = 12.0", "gain_db = 18.0");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "Down"}"#,
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"confirming_preset_load": 0, "screen_contains": "24 dB → 18 dB"}}"#,
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"status": "Loaded", "state": {"gain_tenths": 180}}}"#,
+            ],
+        ));
+
+        // `s` keeps a name changed in the file.
+        edit("Preset 1x", "Desk");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "Preset 1 was changed outside shurectl. Check it, then press s to save over it.", "screen_contains": "Desk"}}"#,
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "Saved to \"Desk\"."}}"#,
+            ],
+        ));
+
+        // Broken: not saved over, not loaded, and the slot says so.
+        edit("gain_db = ", "gain_db = = ");
+        let broken = read();
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"confirming_preset_load": null, "status": "Preset 1 can't be read: line ", "no_packets": true}}"#,
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status_is_error": true}}"#,
+            ],
+        ));
+        assert_eq!(read(), broken);
+
+        // Fixed, it is found again when the tab opens.
+        std::fs::write(&path, broken.replace("= = ", "= ")).expect("fix");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"click_on": "Main"}"#,
+                r#"{"click_on": "Presets"}"#,
+                r#"{"expect": {"screen_contains": "Desk"}}"#,
+            ],
+        ));
+        assert!(
+            std::fs::read_dir(&harness.preset_dir.0)
+                .expect("dir")
+                .count()
+                == 1,
+            "no temp file is left behind"
+        );
+    }
+
+    /// `s` pressed on a slot whose file broke since it was last read doesn't
+    /// save over it.
+    #[test]
+    fn a_preset_file_broken_while_running_is_not_saved_over() {
+        let mut harness = Harness::new(DeviceModel::Mv6Gen2, true).expect("harness");
+        let path = harness.preset_dir.0.join("preset_1.toml");
+        assert_ok(&run(
+            &mut harness,
+            &[r#"{"click_on": "Presets"}"#, r#"{"key": "s"}"#],
+        ));
+        std::fs::write(&path, "gain_db = = 12").expect("break");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "Preset 1 can't be read: line 1: ", "status_is_error": true, "screen_contains": "Unreadable file"}}"#,
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "file couldn't be read"}}"#,
+            ],
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("file"),
+            "gain_db = = 12"
+        );
+    }
+
+    /// A preset deleted while its name is typed stays deleted.
+    #[test]
+    fn renaming_a_deleted_preset_does_not_bring_it_back() {
+        let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
+        let path = harness.preset_dir.0.join("preset_1.toml");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"click_on": "Presets"}"#,
+                r#"{"key": "s"}"#,
+                r#"{"key": "Enter"}"#,
+                r#"{"type": "Z"}"#,
+            ],
+        ));
+        std::fs::remove_file(&path).expect("remove");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"editing": false, "status_is_error": true, "screen_contains": "Empty", "status": "Preset 1's file is gone, so the slot is empty. Press s to save here."}}"#,
+                r#"{"key": "s"}"#,
+                r#"{"expect": {"status": "Saved to \"Preset 1\"."}}"#,
+            ],
+        ));
+    }
+
+    /// A preset file error names the system's reason, before the path that an
+    /// 80-column status bar cuts off.
+    #[test]
+    fn a_preset_that_cannot_be_deleted_says_why() {
+        let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
+        let path = harness.preset_dir.0.join("preset_1.toml");
+        std::fs::create_dir(&path).expect("a folder in the file's place");
+        let replies = run(
+            &mut harness,
+            &[
+                r#"{"click_on": "Presets"}"#,
+                r#"{"key": "Down"}"#,
+                r#"{"key": "d"}"#,
+                r#"{"expect": {"status": "(os error ", "status_is_error": true}}"#,
+            ],
+        );
+        assert_ok(&replies);
+        let status = &harness.app.status_message;
+        assert!(status.starts_with("Preset file error: "), "{status}");
+        assert!(
+            status.find("(os error ") < status.find("preset_1.toml"),
+            "{status}"
+        );
+    }
+
+    /// `s` and `d` act only on the preset the screen shows. A file repaired,
+    /// or saved by another shurectl, with the tab open is shown first.
+    #[test]
+    fn a_preset_changed_outside_is_shown_before_a_key_destroys_it() {
+        for (_, model) in MODEL_NAMES {
+            let mut harness = Harness::new(model, true).expect("harness");
+            let path = harness.preset_dir.0.join("preset_1.toml");
+            // Twice: the file just written reads back as what is shown.
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"click_on": "Presets"}"#,
+                    r#"{"key": "s"}"#,
+                    r#"{"key": "s"}"#,
+                    r#"{"expect": {"status": "Saved to \"Preset 1\"."}}"#,
+                ],
+            ));
+            let good = std::fs::read_to_string(&path).expect("file");
+            for (key, again) in [("s", "press s to save"), ("d", "press d to delete")] {
+                std::fs::write(&path, "gain_db = = 12").expect("break");
+                assert_ok(&run(
+                    &mut harness,
+                    &[
+                        r#"{"key": "s"}"#,
+                        r#"{"expect": {"screen_contains": "Unreadable file"}}"#,
+                    ],
+                ));
+                let other = good.replace("Preset 1", "Other");
+                std::fs::write(&path, &other).expect("repair");
+                if key == "d" {
+                    assert_ok(&run(&mut harness, &[r#"{"key": "Down"}"#]));
+                }
+                assert_ok(&run(
+                    &mut harness,
+                    &[
+                        &format!(r#"{{"key": "{key}"}}"#),
+                        &format!(
+                            r#"{{"expect": {{"status": "{again}", "status_is_error": true, "screen_contains": "Other"}}}}"#
+                        ),
+                    ],
+                ));
+                assert_eq!(std::fs::read_to_string(&path).expect("file"), other);
+            }
+            // Broken in another way since, it is shown again before `d` deletes it.
+            std::fs::write(&path, "x = = 1").expect("break");
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"click_on": "Main"}"#,
+                    r#"{"click_on": "Presets"}"#,
+                    r#"{"expect": {"screen_contains": "preset_1.toml couldn't be read: line 1: "}}"#,
+                    r#"{"key": "Down"}"#,
+                ],
+            ));
+            std::fs::write(&path, "name = 1").expect("break");
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"key": "d"}"#,
+                    r#"{"expect": {"status": "Preset 1 can't be read: line 1: invalid type"}}"#,
+                ],
+            ));
+            assert!(path.exists());
+            // A missing setting has no line to name.
+            let no_mode: Vec<&str> = good.lines().filter(|l| !l.starts_with("mode")).collect();
+            std::fs::write(&path, no_mode.join("\n")).expect("break");
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"key": "d"}"#,
+                    r#"{"expect": {"status": "Preset 1 can't be read: missing field `mode`"}}"#,
+                ],
+            ));
+            std::fs::write(&path, good.replace("Preset 1", "Other")).expect("repair");
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"key": "d"}"#,
+                    r#"{"expect": {"status": "press d to delete"}}"#,
+                ],
+            ));
+            // Asked again, it goes; and a slot shown empty isn't saved over.
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"key": "d"}"#,
+                    r#"{"expect": {"status": "Deleted \"Other\"."}}"#,
+                ],
+            ));
+            assert!(!path.exists());
+            std::fs::write(&path, &good).expect("save elsewhere");
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"key": "s"}"#,
+                    r#"{"expect": {"status": "changed outside shurectl"}}"#,
+                ],
+            ));
+            // Enter opens the load box on what the file holds now.
+            std::fs::write(&path, good.replace("Preset 1", "Third")).expect("edit");
+            assert_ok(&run(
+                &mut harness,
+                &[
+                    r#"{"key": "Enter"}"#,
+                    r#"{"expect": {"confirming_preset_load": 0, "screen_contains": "Load \"Third\""}}"#,
+                ],
+            ));
+        }
     }
 
     #[test]

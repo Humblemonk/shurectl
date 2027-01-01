@@ -48,7 +48,7 @@ mod protocol;
 mod ui;
 
 use std::io;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -67,8 +67,8 @@ use ratatui::{Terminal, backend::CrosstermBackend, layout::Position};
 use app::{App, DeviceAction, STATE_UNREAD_HINT, WAITING_FOR_DEVICE};
 use cli::{Amount, ModeChoice, MuteAction};
 use device::{Live, ShureDevice};
-use meter::{InputTarget, MeterStatus, start_meter};
-use presets::{PresetSlot, apply_preset_to_state};
+use meter::{Meter, MeterInput, MeterNews, PeakWindow};
+use presets::{PresetProblem, PresetSlot, apply_preset_to_state};
 use protocol::{DeviceModel, InputMode, format_gain};
 
 #[derive(Parser)]
@@ -230,9 +230,11 @@ fn main() -> Result<()> {
 
     // Read before the device picker can enter the TUI, since a bad preset file
     // is reported on stderr.
-    let (presets, preset_unreadable) = presets::load_all_presets();
+    let (presets, preset_problems) = presets::load_all_presets();
     // Entered early only for the device picker; startup warnings print first otherwise.
     let mut tui = None;
+    // The last key pressed in the picker, and when: it may still be held.
+    let mut picker_key = None;
     let (mut device, device_model) = if let Some(ref model_str) = cli.demo {
         let model = match parse_demo_model(model_str) {
             Ok(m) => m,
@@ -259,7 +261,10 @@ fn main() -> Result<()> {
             // A device refused as not genuine is listed there, with why.
             let tui = tui.insert(Tui::enter()?);
             match pick_device(&mut tui.terminal, found)? {
-                Some(device) => Ok(device),
+                Some((device, last_key)) => {
+                    picker_key = last_key;
+                    Ok(device)
+                }
                 None => return Ok(()),
             }
         };
@@ -289,30 +294,11 @@ fn main() -> Result<()> {
     load_initial_state(&mut app, device.as_ref());
 
     app.presets = presets;
-    app.preset_unreadable = preset_unreadable;
-
-    // Not on a device whose first readback found it gone: its input is gone
-    // too, and the default input may be another mic. A reconnect starts it.
-    let mut meter_stream = if demo_mode || !app.device_connected {
-        None
-    } else {
-        start_device_meter(&mut app, device.as_ref())
-    };
+    app.preset_problems = preset_problems;
 
     let mut tui = match tui {
         Some(tui) => {
-            // Keys pressed while the picker's choice was opened and read were
-            // meant for the picker, not the screen that replaces it; a quit
-            // key among them still quits.
-            let mut quit = false;
-            while event::poll(Duration::ZERO)? {
-                if let Event::Key(key) = event::read()?
-                    && key.kind == KeyEventKind::Press
-                {
-                    quit |= is_quit_key(key.code, key.modifiers);
-                }
-            }
-            if quit {
+            if drop_queued_input(&mut picker_key)? {
                 return Ok(());
             }
             tui
@@ -320,14 +306,21 @@ fn main() -> Result<()> {
         None => Tui::enter()?,
     };
 
+    // Not on a device whose first readback found it gone: its input is gone
+    // too, and the default input may be another mic. A reconnect starts it.
+    // After `Tui::enter()`, whose error the silenced stderr could swallow.
+    let mut meter = (!demo_mode && app.device_connected)
+        .then(|| start_device_meter(&mut app, device.as_ref(), None));
+
     let latest_firmware =
         (!demo_mode && firmware::is_compared(device_model)).then(firmware::spawn_check);
     let result = run_event_loop(
         &mut tui.terminal,
         &mut app,
         &mut device,
-        &mut meter_stream,
+        &mut meter,
         latest_firmware,
+        picker_key,
     );
 
     drop(tui);
@@ -379,17 +372,20 @@ fn list_devices_or_exit() -> Vec<device::DeviceInfo> {
 /// While none that can be opened is listed, the OS device list is checked every
 /// `PRESENCE_POLL_INTERVAL`, with no HID traffic, and a device found there
 /// is read one poll later, giving it time to boot as a reconnect does
-/// (`poll_step()`). The only device found then opens by itself.
+/// (`poll_step()`). The only device found then opens by itself. Returned with
+/// the device: the last key pressed here and when, as it may still be held,
+/// also when the device opened by itself.
 fn pick_device(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     found: Vec<device::DeviceInfo>,
-) -> Result<Option<ShureDevice>> {
+) -> Result<Option<(ShureDevice, Option<KeyPress>)>> {
     let mut picker = picker::Picker::new(Vec::new());
     if !found.is_empty() {
         scan_into(terminal, &mut picker, found)?;
     }
     let mut last_poll = Instant::now();
     let mut seen_last_poll = false;
+    let mut last_key = None;
     loop {
         let mut rows = Vec::new();
         let mut fits = true;
@@ -417,7 +413,7 @@ fn pick_device(
                     if step == PollStep::Reconnect {
                         scan_into(terminal, &mut picker, found)?;
                         if let Some(device) = open_only_device(terminal, &mut picker)? {
-                            return Ok(Some(device));
+                            return Ok(Some((device, last_key)));
                         }
                         continue;
                     }
@@ -443,7 +439,13 @@ fn pick_device(
         if waiting && !event::poll(next_poll)? {
             continue;
         }
-        let command = match event::read()? {
+        let event = event::read()?;
+        if let Event::Key(key) = event
+            && key.kind == KeyEventKind::Press
+        {
+            last_key = Some((key.code, Instant::now()));
+        }
+        let command = match event {
             // Below the minimum size only the notice shows, so keys only quit.
             Event::Key(key) if key.kind == KeyEventKind::Press && !fits => {
                 is_quit_key(key.code, key.modifiers).then_some(picker::Command::Quit)
@@ -470,7 +472,7 @@ fn pick_device(
         match command {
             Some(picker::Command::Open(index)) => {
                 if let Some(device) = open_picked(terminal, &mut picker, index)? {
-                    return Ok(Some(device));
+                    return Ok(Some((device, last_key)));
                 }
             }
             Some(picker::Command::Rescan) => {
@@ -481,13 +483,67 @@ fn pick_device(
                 // A device plugged in after this scan still gets its boot poll.
                 seen_last_poll = false;
                 if waiting && let Some(device) = open_only_device(terminal, &mut picker)? {
-                    return Ok(Some(device));
+                    return Ok(Some((device, last_key)));
                 }
             }
             Some(picker::Command::Quit) => return Ok(None),
             None => {}
         }
     }
+}
+
+/// Drop the input that came while the picker's device was opened and read: it
+/// was meant for the picker, not the screen that replaces it. Returns whether a
+/// quit key was among it, which still quits. Repeats still to come from a key
+/// that is held are ignored later (`LoopState::picker_key`), so a key first
+/// pressed during the wait becomes the one that may be held.
+fn drop_queued_input(picker_key: &mut Option<KeyPress>) -> Result<bool> {
+    let mut quit = false;
+    while event::poll(Duration::ZERO)? {
+        if let Event::Key(key) = event::read()?
+            && key.kind == KeyEventKind::Press
+        {
+            quit |= is_quit_key(key.code, key.modifiers);
+            if picker_key.is_none_or(|(code, _)| code != key.code) {
+                *picker_key = Some((key.code, Instant::now()));
+            }
+        }
+    }
+    Ok(drop_input_behind_a_resize() || quit)
+}
+
+/// Drop keys crossterm left in the terminal, and say whether `q` or Ctrl+C was
+/// among them. When a resize and a key wait together, crossterm 0.29 returns
+/// the resize and forgets the key until another comes (`try_read()` in its
+/// `unix/mio.rs`), and then both would act on the main screen.
+#[cfg(unix)]
+fn drop_input_behind_a_resize() -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    const CTRL_C: u8 = 0x03;
+
+    // Opened anew, so only this handle doesn't block.
+    let Ok(mut terminal) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open("/dev/tty")
+    else {
+        return false;
+    };
+    let mut quit = false;
+    let mut bytes = [0; 1024];
+    while let Ok(n @ 1..) = terminal.read(&mut bytes) {
+        quit |= bytes[..n]
+            .iter()
+            .any(|byte| matches!(byte, b'q' | b'Q' | &CTRL_C));
+    }
+    quit
+}
+
+/// Only crossterm's Unix event source forgets keys.
+#[cfg(not(unix))]
+fn drop_input_behind_a_resize() -> bool {
+    false
 }
 
 /// Open the only device a scan from an empty picker found, as a single device
@@ -522,31 +578,48 @@ fn open_picked(
         .or(row.serial.as_deref())
         .map(|which| format!(" ({which})"))
         .unwrap_or_default();
-    picker.set_ok(format!("Opening {}{which}…", row.model.display_name()));
-    terminal.draw(|f| {
-        ui::draw_picker(f, picker);
-    })?;
+    let opening = format!("Opening {}{which}…", row.model.display_name());
+    draw_in_progress(terminal, picker, opening)?;
     match ShureDevice::open_path(&picker.rows[index].path) {
         Ok(device) => Ok(Some(device)),
         Err(e) => {
-            picker.set_err(one_line(&e));
+            picker.set_err(open_failed_status(&e));
             Ok(None)
         }
     }
 }
 
-/// Fill `picker` with the devices `found`, saying it is looking while it
-/// opens and reads each one, which takes a timeout per device that doesn't
-/// answer.
-fn scan_into(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+/// Say in the picker what runs next, before it blocks the loop: over a reason
+/// the selected row shows (`Picker::set_in_progress()`).
+fn draw_in_progress<B>(
+    terminal: &mut Terminal<B>,
     picker: &mut picker::Picker,
-    found: Vec<device::DeviceInfo>,
-) -> Result<()> {
-    picker.set_ok("Looking for Shure devices…");
+    message: String,
+) -> Result<()>
+where
+    B: ratatui::backend::Backend,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    picker.set_in_progress(message);
     terminal.draw(|f| {
         ui::draw_picker(f, picker);
     })?;
+    Ok(())
+}
+
+/// Fill `picker` with the devices `found`, saying it is looking while it
+/// opens and reads each one, which takes a timeout per device that doesn't
+/// answer.
+fn scan_into<B>(
+    terminal: &mut Terminal<B>,
+    picker: &mut picker::Picker,
+    found: Vec<device::DeviceInfo>,
+) -> Result<()>
+where
+    B: ratatui::backend::Backend,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    draw_in_progress(terminal, picker, "Looking for Shure devices…".to_string())?;
     picker.set_rows(picker_rows(found));
     Ok(())
 }
@@ -561,7 +634,7 @@ fn picker_rows(found: Vec<device::DeviceInfo>) -> Vec<picker::PickerRow> {
             let opened = if found.not_genuine {
                 Err(device::NOT_GENUINE.to_string())
             } else {
-                ShureDevice::open_path(&found.path).map_err(|e| one_line(&e))
+                ShureDevice::open_path(&found.path).map_err(|e| open_failed_status(&e))
             };
             match opened {
                 Ok(dev) => {
@@ -609,17 +682,48 @@ fn one_line(e: &anyhow::Error) -> String {
         .join(". ")
 }
 
+/// Why the picker couldn't open a device, its cause before the rest so that
+/// it shows on an 80-column status bar.
+fn open_failed_status(e: &anyhow::Error) -> String {
+    // Unplugged while listed: `open_path()`'s `--list` doesn't help here.
+    if e.downcast_ref::<device::NotListed>().is_some() {
+        return "It's no longer connected. Press r to rescan.".to_string();
+    }
+    const PREFIX: &str = "Can't open: ";
+    let full = one_line(e);
+    let cause = short_cause(&full, STATUS_FIT - PREFIX.len());
+    match full.split_once(" Hint:") {
+        Some((_, hint)) => format!("{PREFIX}{cause}. Hint:{hint}."),
+        None => format!("{PREFIX}{cause}."),
+    }
+}
+
+/// The cause in `full`, `open_hid()`'s error on one line, without its access
+/// hint. Too long for `room` ("Cannot open device: hidapi error: Failed to
+/// open a device with path '…': Permission denied"), only its last part,
+/// which says why.
+fn short_cause(full: &str, room: usize) -> &str {
+    let cause = full
+        .split(" Hint:")
+        .next()
+        .unwrap_or(full)
+        .trim_end_matches('.');
+    // Its closing period included: room for one more character than it has.
+    if cause.chars().count() < room {
+        cause
+    } else {
+        cause.rsplit(": ").next().unwrap_or(cause)
+    }
+}
+
 /// Read the device's state into `app` at startup, or say it is demo mode.
 /// Also the live poll's read once a device that was busy at startup is free.
 fn load_initial_state(app: &mut App, device: Option<&ShureDevice>) {
     if let Some(dev) = device {
         match reload_state(app, dev) {
             Ok(skipped) => {
-                app.set_ok(format!(
-                    "Connected to {} — state loaded.{}",
-                    dev.model.display_name(),
-                    skipped_note(&skipped)
-                ));
+                let read = format!("Connected to {} — state loaded.", dev.model.display_name());
+                set_read_status(app, &read, &skipped);
             }
             Err(e) => {
                 mark_never_read(app, &dev.serial_number, &e);
@@ -698,6 +802,19 @@ impl crossterm::Command for EnableClickCapture {
 /// blocking HID write that makes the device lag behind the gesture.
 const SCROLL_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 
+/// An Enter on a Factory Reset or preset load prompt confirms only when it
+/// stands alone: none within this long before it, and none within
+/// `ENTER_ALONE_AFTER` after. Without the kitty protocol a held key's repeats
+/// arrive as presses, so a held Enter would open a prompt and confirm it unread.
+/// The first repeat comes after a longer pause (often half a second), so only
+/// the next one, about 30 ms later, tells it from a press.
+const ENTER_ALONE_BEFORE: Duration = Duration::from_millis(300);
+const ENTER_ALONE_AFTER: Duration = Duration::from_millis(150);
+
+/// The longest a held key waits before its first repeat: a second on Windows'
+/// slowest setting, less on most desktops.
+const FIRST_REPEAT_MAX: Duration = Duration::from_secs(1);
+
 /// Restore the terminal on normal exit, startup errors, and unwinding.
 struct TerminalCleanup;
 
@@ -714,47 +831,95 @@ impl Drop for TerminalCleanup {
 }
 
 /// Start the level meter on `dev`'s own input, or on the system default input
-/// when that isn't found. Keep the returned stream alive while metering.
-fn start_device_meter(app: &mut App, dev: Option<&ShureDevice>) -> Option<cpal::Stream> {
-    let target = InputTarget {
-        usb_serial: dev
-            .map(|dev| dev.serial_number.as_str())
-            .filter(|serial| *serial != device::UNKNOWN_SERIAL),
-        product: dev.and_then(|dev| dev.product.as_deref()),
-    };
-    match start_meter(Arc::clone(&app.peak_window), &target) {
-        MeterStatus::Running(stream, input) => {
+/// when that isn't found, after stopping `previous` and forgetting its readings.
+/// Keep the returned `Meter` while metering; `show_meter_news()` says how the
+/// start went.
+fn start_device_meter(app: &mut App, dev: Option<&ShureDevice>, previous: Option<Meter>) -> Meter {
+    clear_peak_window(app);
+    app.meter_unavailable = false;
+    app.meter_input = None;
+    Meter::spawn(
+        previous,
+        Arc::clone(&app.peak_window),
+        dev.map(|dev| dev.serial_number.clone())
+            .filter(|serial| serial != device::UNKNOWN_SERIAL),
+        dev.and_then(|dev| {
+            // A failed listing says nothing about a second one.
+            let connected = device::list_devices().unwrap_or_default();
+            distinct_product(&connected, dev.model, dev.product.clone())
+        }),
+    )
+}
+
+/// `product` if it names one device's input: with a second of this `model`
+/// connected it may name that one's, whose levels would pass for this one's.
+fn distinct_product(
+    connected: &[device::DeviceInfo],
+    model: DeviceModel,
+    product: Option<String>,
+) -> Option<String> {
+    let of_model = connected.iter().filter(|found| found.model == model);
+    product.filter(|_| of_model.count() < 2)
+}
+
+const METER_STALLED: &str = "Meter unavailable: no audio in 3 s. r tries again.";
+
+/// Show how a meter start went, once its thread says.
+fn show_meter_news(app: &mut App, news: MeterNews) {
+    let problem = match news {
+        MeterNews::Started(input) => {
+            // A gain check started before the input was known.
+            if let Some(gain_check::GainCheck::Listening(listening)) = &mut app.gain_check {
+                listening.own_input = !matches!(input, MeterInput::Default);
+            }
             app.meter_unavailable = false;
             app.meter_input = Some(input);
-            Some(stream)
+            // Late, but it started: that error is over.
+            // What the status said before it (`add_status()`) still holds.
+            if let Some(before) = app.status_message.strip_suffix(METER_STALLED) {
+                match before.trim_end() {
+                    "" => app.set_ok("Level meter started."),
+                    before => app.set_err(before.to_string()),
+                }
+            }
+            return;
         }
-        MeterStatus::Failed(e) => {
-            app.add_status(&format!("Meter unavailable: {e}"), true);
-            app.meter_unavailable = true;
-            app.meter_input = None;
-            None
-        }
+        MeterNews::Failed(e) => format!("Meter unavailable: {e}"),
+        MeterNews::Stalled => METER_STALLED.to_string(),
+    };
+    app.meter_unavailable = true;
+    // It would hear nothing, and hold back the restart `r` asks for.
+    if app.gain_check_listening().is_some() {
+        app.gain_check = None;
+        app.add_status(&format!("Gain check stopped. {problem}"), true);
+    } else {
+        app.add_status(&problem, true);
     }
 }
 
 /// Forget buffered meter readings so a stopped meter shows `---` at once
-/// instead of holding the old input's last peak for up to 3 s.
-fn clear_peak_window(app: &App) {
-    if let Ok(mut window) = app.peak_window.lock() {
-        window.clear();
-    }
+/// instead of holding the old input's last peak for up to 3 s. A new window,
+/// as the old stream may still push into the old one until it has stopped.
+fn clear_peak_window(app: &mut App) {
+    app.peak_window = Arc::new(Mutex::new(PeakWindow::new()));
 }
 
 fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
     device: &mut Option<ShureDevice>,
-    meter_stream: &mut Option<cpal::Stream>,
+    meter: &mut Option<Meter>,
     latest_firmware: Option<mpsc::Receiver<firmware::LatestFirmware>>,
+    picker_key: Option<KeyPress>,
 ) -> Result<()> {
     let tick_rate = Duration::from_millis(100);
     let mut last_tick = Instant::now();
     let mut loop_state = LoopState::new(Instant::now());
+    // Its repeats may have queued up while the device was opened and read.
+    loop_state.picker_key = picker_key.map(|(code, pressed)| HeldKey {
+        code,
+        until: (pressed + FIRST_REPEAT_MAX).max(Instant::now() + ENTER_ALONE_BEFORE),
+    });
 
     loop {
         if let Some(latest) = latest_firmware
@@ -762,6 +927,9 @@ fn run_event_loop(
             .and_then(|receiver| receiver.try_recv().ok())
         {
             app.latest_firmware = Some(latest);
+        }
+        if let Some(news) = meter.as_mut().and_then(|meter| meter.poll(Instant::now())) {
+            show_meter_news(app, news);
         }
         let mut hits = mouse::HitMap::default();
         let mut fits = true;
@@ -777,29 +945,24 @@ fn run_event_loop(
                 .checked_sub(last_tick.elapsed())
                 .unwrap_or_default()
         };
+        let timeout = loop_state.confirm_due.map_or(timeout, |due| {
+            timeout.min(due.saturating_duration_since(Instant::now()))
+        });
 
         let event = if event::poll(timeout)? {
             Some(event::read()?)
         } else {
             None
         };
+        loop_state.more_queued = event.is_some() && event::poll(Duration::ZERO)?;
         let was_connected = app.device_connected;
-        step(
-            app,
-            device,
-            &hits,
-            fits,
-            event,
-            Instant::now(),
-            &mut loop_state,
-        );
+        let busy_since = Instant::now();
+        step(app, device, &hits, fits, event, busy_since, &mut loop_state);
         // The device's input leaves with it. Stop listening, so the meter shows
         // no reading rather than whatever input the system moves the stream to.
         if was_connected && !app.device_connected {
-            *meter_stream = None;
-            // Clear again after the stream drops, so a callback that ran during
-            // `step()` cannot leave the old input's last reading for up to 3 s.
-            clear_peak_window(app);
+            // `step()` cleared its readings.
+            *meter = None;
         }
         // A device back from lost has its input back too, however it came back.
         if !was_connected && app.device_connected {
@@ -807,21 +970,25 @@ fn run_event_loop(
         }
         // A new handle may be a replugged device, whose input comes back as a
         // new one; `r` asks again when the meter isn't on the device's own
-        // input. The old stream goes first, so two never run at once. A device
-        // shown as lost gets no stream: the next reconnect asks again. While a
-        // gain check listens, the restart waits for it to end, so one check
-        // never hears two inputs or a gap.
+        // input. The new meter waits, half a second at most, for the old
+        // stream to stop. A device shown as lost gets no stream: the next
+        // reconnect asks again. While a gain check listens, the restart waits
+        // for it to end, so one check never hears two inputs or a gap.
         if app.meter_restart_pending && app.gain_check_listening().is_none() && !app.demo_mode {
             app.meter_restart_pending = false;
-            *meter_stream = None;
+            let previous = meter.take();
             app.meter_input = None;
             if app.device_connected {
-                *meter_stream = start_device_meter(app, device.as_ref());
+                *meter = Some(start_device_meter(app, device.as_ref(), previous));
             }
         }
 
         if last_tick.elapsed() >= tick_rate {
             last_tick = Instant::now();
+        }
+
+        if event::poll(Duration::ZERO)? {
+            loop_state.input_waited(busy_since.elapsed());
         }
 
         if app.should_quit {
@@ -838,10 +1005,74 @@ struct LoopState {
     last_live_poll: Instant,
     seen_back: bool,
     pending_scroll: Option<PendingScroll>,
+    /// Whether another event is already waiting behind the one `step()` gets:
+    /// a held arrow key's repeats, when a write takes longer than they do to come.
+    more_queued: bool,
+    /// The last key pressed in the picker, while it may still be held.
+    picker_key: Option<HeldKey>,
+    /// When the last Enter was pressed.
+    last_enter: Option<Instant>,
+    /// When the Enter pressed on a prompt confirms it, if no key comes first
+    /// (`ENTER_ALONE_AFTER`).
+    confirm_due: Option<Instant>,
 }
 
-/// A wheel adjustment not written yet. Wheel adjustments carry absolute values,
-/// so the newest one of a burst on one control supersedes the rest.
+impl LoopState {
+    /// An Enter pressed on a prompt, where `last_enter` still holds the one
+    /// before it. One close to another is a held key, and confirms nothing.
+    fn enter_on_prompt(&mut self, now: Instant) {
+        let held = self.confirm_due.is_some()
+            || self
+                .last_enter
+                .is_some_and(|last| now.duration_since(last) < ENTER_ALONE_BEFORE);
+        self.confirm_due = (!held).then(|| now + ENTER_ALONE_AFTER);
+    }
+
+    /// Whether `event` only repeats a key held since the picker. It was meant
+    /// for the picker, and would switch Mode here.
+    fn held_from_picker(&mut self, event: &Event, now: Instant) -> bool {
+        let Event::Key(key) = event else {
+            return false;
+        };
+        if key.kind != KeyEventKind::Press {
+            return false;
+        }
+        self.picker_key = self
+            .picker_key
+            .take()
+            .filter(|held| held.code == key.code && now < held.until)
+            .map(|held| HeldKey {
+                until: now + ENTER_ALONE_BEFORE,
+                ..held
+            });
+        self.picker_key.is_some()
+    }
+
+    /// Input came while the loop was busy for `took`, on a slow read or write.
+    /// Nothing says when, so that time doesn't count towards a pause: a held
+    /// key's repeats would look like new presses.
+    fn input_waited(&mut self, took: Duration) {
+        if let Some(held) = &mut self.picker_key {
+            held.until += took;
+        }
+        if let Some(last) = &mut self.last_enter {
+            *last += took;
+        }
+    }
+}
+
+/// A key and when it was pressed.
+type KeyPress = (KeyCode, Instant);
+
+/// A key that may still be held: its next press before `until` is a repeat.
+struct HeldKey {
+    code: KeyCode,
+    until: Instant,
+}
+
+/// A wheel adjustment not written yet, or a held arrow key's on a level. Both
+/// carry absolute values, so the newest one of a burst on one control
+/// supersedes the rest.
 struct PendingScroll {
     focus: app::Focus,
     action: DeviceAction,
@@ -1111,6 +1342,10 @@ impl LoopState {
             last_live_poll: now,
             seen_back: false,
             pending_scroll: None,
+            more_queued: false,
+            picker_key: None,
+            last_enter: None,
+            confirm_due: None,
         }
     }
 }
@@ -1137,7 +1372,9 @@ fn step(
     loop_state: &mut LoopState,
 ) {
     let was_connected = app.device_connected;
+    let status_before = app.status_message.clone();
     let queued = event.is_some();
+    let event = event.filter(|event| !loop_state.held_from_picker(event, now));
     if let Some(event) = event {
         let scroll_target = match event {
             Event::Mouse(MouseEvent {
@@ -1169,10 +1406,21 @@ fn step(
             | Event::FocusLost
             | Event::Paste(_) => false,
         };
-        let same_control = matches!(
-            (&loop_state.pending_scroll, scroll_target),
-            (Some(pending), Some(Some(mouse::Target::Control(focus)))) if pending.focus == focus
+        let arrow = matches!(
+            event,
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l'),
+                ..
+            })
         );
+        let same_control = match (&loop_state.pending_scroll, scroll_target) {
+            (Some(pending), Some(Some(mouse::Target::Control(focus)))) => pending.focus == focus,
+            (Some(pending), None) => {
+                arrow && pending.focus == app.focus && Step::of(&pending.action).is_some()
+            }
+            (Some(_), Some(_)) | (None, _) => false,
+        };
         // Writing a pending wheel adjustment can change the mode, a value or
         // focus after this frame was drawn: a failed write is undone or read
         // back, and some that land re-read the device (`resync_after_mode()`,
@@ -1191,6 +1439,36 @@ fn step(
             });
         }
         let before = can_act.then(|| app.device_state.clone());
+        let tab_before = app.active_tab;
+        let enter = matches!(
+            event,
+            Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                code: KeyCode::Enter,
+                ..
+            })
+        );
+        let enter_on_prompt = enter && fits && prompt_open(app);
+        // A `q` right after the Enter that would have confirmed.
+        let mut quits_confirming = false;
+        if enter_on_prompt {
+            loop_state.enter_on_prompt(now);
+        } else if let Event::Key(KeyEvent {
+            kind: KeyEventKind::Press,
+            code,
+            modifiers,
+            ..
+        }) = event
+            && loop_state.confirm_due.take().is_some()
+            && fits
+            && is_quit_key(code, modifiers)
+            && !is_ctrl_c(code, modifiers)
+        {
+            quits_confirming = prompt_open(app);
+        }
+        if enter {
+            loop_state.last_enter = Some(now);
+        }
         let action = match event {
             Event::Key(key) if key.kind == KeyEventKind::Press && !fits => {
                 handle_key_too_small(app, key.code, key.modifiers);
@@ -1203,9 +1481,18 @@ fn step(
                 note_stale_mouse(app, event.kind);
                 None
             }
+            // Confirmed below, once it turns out to stand alone.
+            Event::Key(_) if enter_on_prompt => None,
+            // Quitting would drop that Enter without a word, so it cancels
+            // first, as any other key does.
+            Event::Key(_) if quits_confirming => {
+                let action = handle_key(app, KeyCode::Esc, KeyModifiers::NONE);
+                app.status_message.push_str(" Press q again to quit.");
+                action
+            }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 app.armed_preset_action = None;
-                handle_key(app, key.code, key.modifiers)
+                handle_key_on_fresh_presets(app, key.code, key.modifiers)
             }
             Event::Mouse(event) => {
                 // A click or wheel step is no more typing for a prompt or name
@@ -1216,7 +1503,7 @@ fn step(
                     app.prompt_closed_by_device = false;
                 }
                 let action = mouse::handle_mouse(app, event, hits)
-                    .and_then(|key| handle_key(app, key, KeyModifiers::NONE));
+                    .and_then(|key| handle_key_on_fresh_presets(app, key, KeyModifiers::NONE));
                 // Left over when the click's Enter didn't reach a strip.
                 app.pill_presses = None;
                 action
@@ -1227,8 +1514,23 @@ fn step(
             | Event::FocusLost
             | Event::Paste(_) => None,
         };
+        // A click or wheel tick the prompt ignores leaves the Enter before it
+        // to confirm; one that closed the prompt doesn't.
+        if !prompt_open(app) {
+            loop_state.confirm_due = None;
+        }
+        if app.active_tab == app::Tab::Presets && tab_before != app::Tab::Presets {
+            reread_presets(app);
+        }
+        // A held arrow's repeats that wait behind a slow write go out as one,
+        // or the level would keep moving after the key is let go.
+        let held_arrow = |action: &DeviceAction| {
+            arrow
+                && Step::of(action).is_some()
+                && (loop_state.more_queued || loop_state.pending_scroll.is_some())
+        };
         match action {
-            Some(action) if scroll_target.is_some() => {
+            Some(action) if scroll_target.is_some() || held_arrow(&action) => {
                 // Only a burst on this control can still be pending.
                 let (started, before) = match (loop_state.pending_scroll.take(), before) {
                     (Some(pending), _) => (pending.started, pending.before),
@@ -1243,6 +1545,17 @@ fn step(
             }
             Some(action) => send_from_tui(app, device, action, before, now, loop_state),
             None => {}
+        }
+    }
+
+    // Only once nothing is queued: a repeat may be waiting behind a slow poll.
+    if !queued && loop_state.confirm_due.is_some_and(|due| now >= due) {
+        loop_state.confirm_due = None;
+        if fits && prompt_open(app) {
+            let before = app.device_state.clone();
+            if let Some(action) = handle_key(app, KeyCode::Enter, KeyModifiers::NONE) {
+                send_from_tui(app, device, action, Some(before), now, loop_state);
+            }
         }
     }
 
@@ -1273,14 +1586,106 @@ fn step(
 
     // The device's input leaves with it: drop its Info row and buffered
     // readings so the bar and "pk" clear at once, in `--qa` too.
-    // `run_event_loop()` drops the cpal stream and clears once more after it.
+    // `run_event_loop()` drops the `Meter`.
     if was_connected && !app.device_connected {
         app.meter_input = None;
         clear_peak_window(app);
     }
 
     // After the polls, so a check stops on the gain or mode they just read.
-    app.sample_gain_check(now);
+    app.sample_gain_check(
+        now,
+        app.status_message != status_before,
+        loop_state.pending_scroll.is_some(),
+    );
+}
+
+/// Whether a prompt waits for a confirming Enter.
+fn prompt_open(app: &App) -> bool {
+    app.confirming_factory_reset || app.confirming_preset_load.is_some()
+}
+
+/// Read the preset files again when the Presets tab opens, and before a key
+/// acts on a slot: they can be edited by hand, or saved by another shurectl,
+/// while the TUI runs.
+fn reread_presets(app: &mut App) {
+    for (index, read) in presets::read_presets().into_iter().enumerate() {
+        (app.presets[index], app.preset_problems[index]) = match read {
+            Ok(slot) => (slot, None),
+            Err(e) => (None, Some(PresetProblem::of(&e))),
+        };
+    }
+}
+
+/// Status for a preset whose file was deleted outside shurectl.
+fn preset_gone_note(index: usize) -> String {
+    format!(
+        "Preset {}'s file is gone, so the slot is empty. Press s to save here.",
+        index + 1
+    )
+}
+
+/// `handle_key()`, after reading the preset files again for a key that acts on
+/// a slot. When the slot's file is no longer what the screen showed, `s` and
+/// `d` only show it: the key was meant for the preset seen before, and would
+/// destroy this one. Enter goes on with what the file holds now.
+fn handle_key_on_fresh_presets(
+    app: &mut App,
+    code: KeyCode,
+    mods: KeyModifiers,
+) -> Option<DeviceAction> {
+    let slot = match app.focus {
+        app::Focus::PresetName(i) => Some((i, false)),
+        app::Focus::PresetActions(i) => Some((i, true)),
+        _ => None,
+    };
+    let free = app.active_tab == app::Tab::Presets
+        && !app.editing_name()
+        && app.confirming_preset_load.is_none()
+        && !app.help_visible
+        && !app.firmware_notice_open()
+        && !app.input_cut_short
+        && !ctrl_shortcut(code, mods);
+    let again = match (code, slot) {
+        (KeyCode::Char('s'), _) => Some("press s to save over it"),
+        (KeyCode::Char('d') | KeyCode::Delete, Some((_, true))) => Some("press d to delete it"),
+        (KeyCode::Enter | KeyCode::Char(' '), _) => None,
+        _ => return handle_key(app, code, mods),
+    };
+    let Some((index, _)) = slot.filter(|_| free) else {
+        return handle_key(app, code, mods);
+    };
+    let folder_failed = app.preset_problems[index]
+        .as_ref()
+        .is_some_and(|problem| !problem.is_file());
+    // Compared as text: a hand-edited `nan` never equals itself.
+    let shown = |app: &App| format!("{:?} {:?}", app.presets[index], app.preset_problems[index]);
+    let before = shown(app);
+    reread_presets(app);
+    // A folder that can be used again and holds no such file leaves the slot as
+    // it looked: nothing to save over, and no file that has gone.
+    let empty = app.presets[index].is_none() && app.preset_problems[index].is_none();
+    if shown(app) == before || (folder_failed && empty) {
+        return handle_key(app, code, mods);
+    }
+    let number = index + 1;
+    if let Some(problem) = &app.preset_problems[index] {
+        app.set_err(format!(
+            "Preset {number} can't be read: {}",
+            problem.cause()
+        ));
+    } else if app.presets[index].is_none() {
+        app.set_err(preset_gone_note(index));
+    } else if let Some(again) = again {
+        app.set_err(format!(
+            "Preset {number} was changed outside shurectl. Check it, then {again}."
+        ));
+    } else {
+        return handle_key(app, code, mods);
+    }
+    // Spent here, as `handle_key()` would.
+    app.prompt_closed_by_device = false;
+    None
 }
 
 fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<DeviceAction> {
@@ -1346,8 +1751,19 @@ fn is_quit_key(code: KeyCode, mods: KeyModifiers) -> bool {
     matches!(code, KeyCode::Char('q') | KeyCode::Char('Q')) || is_ctrl_c(code, mods)
 }
 
+/// Whether a character key with `mods` types its character. Not with Ctrl, but
+/// Windows reports AltGr, which types `@` on a German layout, as Ctrl+Alt.
+fn types_text(mods: KeyModifiers) -> bool {
+    !mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::ALT)
+}
+
 fn is_ctrl_c(code: KeyCode, mods: KeyModifiers) -> bool {
     code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL)
+}
+
+/// A character key held with Ctrl: no key of shurectl's but the quit keys.
+fn ctrl_shortcut(code: KeyCode, mods: KeyModifiers) -> bool {
+    matches!(code, KeyCode::Char(_)) && !types_text(mods)
 }
 
 /// The action a key asks for, after applying its UI-only effects.
@@ -1367,7 +1783,7 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                 app.set_ok("Losing the device closed it, so nothing was sent. Keys work again.");
                 return None;
             }
-            KeyCode::Char(_) | KeyCode::Backspace if !mods.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char(_) | KeyCode::Backspace if types_text(mods) => {
                 app.set_err(INPUT_CUT_SHORT_NOTE);
                 return None;
             }
@@ -1387,6 +1803,10 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
             // open with what was typed, for an Enter once it reconnects.
             KeyCode::Enter if device_name && app.shown_disconnected() => {
                 app.set_err(app.disconnected_refusal());
+            }
+            // The same while the settings are unread, which refuses a rename.
+            KeyCode::Enter if device_name && app.state_unread => {
+                app.set_err(unread_hint(app));
             }
             KeyCode::Enter if device_name => {
                 app.editing_device_name = false;
@@ -1417,7 +1837,7 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                 app.name_draft.pop();
             }
             KeyCode::Char(c)
-                if !mods.contains(KeyModifiers::CONTROL)
+                if types_text(mods)
                     && app.name_draft.chars().count() < max_len
                     && (!device_name || protocol::is_device_name_char(c)) =>
             {
@@ -1466,6 +1886,11 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
         if matches!(code, KeyCode::Char('u') | KeyCode::Esc) {
             app.firmware_notice_visible = false;
         }
+        return None;
+    }
+
+    // Ctrl+D is not `d`, which deletes a preset, nor Ctrl+L `l`.
+    if ctrl_shortcut(code, mods) {
         return None;
     }
 
@@ -1531,7 +1956,12 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
                         // An independent draft, so cancelling never changes the name.
                         app.name_draft = match app.device_state.device_name.as_str() {
                             "Unknown" => String::new(),
-                            name => name.to_string(),
+                            // Only what can be sent back: a name set elsewhere
+                            // may hold other characters.
+                            name => name
+                                .chars()
+                                .filter(|&c| protocol::is_device_name_char(c))
+                                .collect(),
                         };
                         app.editing_device_name = true;
                     } else {
@@ -1552,7 +1982,7 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
         }
         KeyCode::Char('s') if app.active_tab == app::Tab::Presets => {
             if let app::Focus::PresetName(i) | app::Focus::PresetActions(i) = app.focus {
-                if app.preset_unreadable[i] {
+                if unreadable_file(app, i) {
                     let on_actions = matches!(app.focus, app::Focus::PresetActions(_));
                     app.set_err(unreadable_preset_note(i, on_actions));
                     return None;
@@ -1573,7 +2003,7 @@ fn key_action(app: &mut App, code: KeyCode, mods: KeyModifiers) -> Option<Device
         }
         KeyCode::Char('d') | KeyCode::Delete if app.active_tab == app::Tab::Presets => {
             if let app::Focus::PresetActions(i) = app.focus {
-                if app.presets[i].is_some() || app.preset_unreadable[i] {
+                if app.presets[i].is_some() || unreadable_file(app, i) {
                     Some(DeviceAction::DeletePreset(i))
                 } else {
                     None
@@ -1909,39 +2339,71 @@ fn apply_action(
         }
         // ── Preset actions ────────────────────────────────────────────────────
         DeviceAction::SavePreset(i) => {
-            let name = app.presets[*i]
-                .as_ref()
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| format!("Preset {}", i + 1));
-            let slot = PresetSlot::from_device_state(name, &app.device_state, app.device_model);
-            match presets::save_preset(*i, &slot) {
-                Ok(()) => {
-                    app.set_ok(format!("Saved to \"{}\".", slot.name));
-                    app.presets[*i] = Some(slot);
-                    Ok(())
+            // Keeps the name in the file, which may have changed since it was
+            // read. One that no longer parses isn't saved over.
+            match presets::load_preset(*i) {
+                Ok(file) => {
+                    let name = file
+                        .as_ref()
+                        .or(app.presets[*i].as_ref())
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| format!("Preset {}", i + 1));
+                    let slot =
+                        PresetSlot::from_device_state(name, &app.device_state, app.device_model);
+                    presets::save_preset(*i, &slot).map(|()| {
+                        app.set_ok(format!("Saved to \"{}\".", slot.name));
+                        app.presets[*i] = Some(slot);
+                    })
                 }
-                Err(e) => Err(e),
+                Err(e) => {
+                    app.presets[*i] = None;
+                    app.preset_problems[*i] = Some(PresetProblem::of(&e));
+                    Err(e)
+                }
             }
         }
         DeviceAction::LoadPreset(i) => {
+            app.load_cut_short = None;
             if let Some(saved) = &app.presets[*i] {
-                let playback_skipped = app.playback_unread() && saved.playback_mix > 0;
+                let playback_skipped = app.playback_unread() && saved.saved_playback_mix() > 0;
                 let slot = &saved.for_load(app.playback_unread());
+                let auto_level_before =
+                    (app.device_state.auto_position, app.device_state.auto_tone);
+                // Shown in Auto Level they are known, which demo mode has no
+                // readback to record.
+                if app.device_state.mode == InputMode::Auto {
+                    app.device_state.auto_level_known = true;
+                }
                 let write_monitor_mix =
                     apply_preset_to_state(slot, &mut app.device_state, app.device_model);
-                apply_preset_to_device(
+                let sent = apply_preset_to_device(
                     device,
                     slot,
                     &app.device_state,
                     app.device_model,
                     write_monitor_mix,
-                )
-                .and_then(|refused| {
+                );
+                // The preset's Mic Position and Tone may not have landed. The
+                // re-read can't tell on an MV7 left in Manual
+                // (`keep_unreported()`), so it keeps the ones from before.
+                if !matches!(&sent, Ok(outcome) if outcome.refused.is_empty()) {
+                    (app.device_state.auto_position, app.device_state.auto_tone) =
+                        auto_level_before;
+                }
+                sent.and_then(|outcome| {
+                    // Done, whatever an earlier load that failed left behind.
+                    app.partly_loaded = None;
+                    let refused = &outcome.refused;
                     let message = format!(
                         "Loaded \"{}\".{}{}{}",
                         slot.name,
-                        refused_note(&refused),
-                        unread_note(slot, &app.device_state, app.device_model),
+                        refused_note(refused),
+                        unread_note(
+                            slot,
+                            &app.device_state,
+                            outcome.limiter_unread,
+                            app.device_model
+                        ),
                         if playback_skipped {
                             app::not_loaded("Playback Level")
                         } else {
@@ -1975,27 +2437,36 @@ fn apply_action(
                     None => format!("Deleted Preset {}'s unreadable file.", i + 1),
                 });
                 app.presets[*i] = None;
-                app.preset_unreadable[*i] = false;
+                app.preset_problems[*i] = None;
                 Ok(())
             }
             Err(e) => Err(e),
         },
         DeviceAction::PersistPresetName(i) => {
             let before = app.preset_name_before.take();
-            if let Some(slot) = &app.presets[*i] {
-                match presets::save_preset(*i, slot) {
-                    Ok(()) => {
-                        app.set_ok(format!("Renamed to \"{}\".", slot.name));
-                        Ok(())
-                    }
-                    Err(e) => {
-                        // Show the name the file still has, not the one typed.
-                        if let (Some(before), Some(slot)) = (before, &mut app.presets[*i]) {
-                            slot.name = before;
-                        }
-                        Err(e)
-                    }
+            if let Some(mut slot) = app.presets[*i].take() {
+                // Only the name changes: the file's settings may have been
+                // edited since it was read.
+                let renamed = presets::load_preset(*i).and_then(|file| {
+                    let Some(file) = file else {
+                        return Ok(false);
+                    };
+                    let name = std::mem::take(&mut slot.name);
+                    slot = PresetSlot { name, ..file };
+                    presets::save_preset(*i, &slot).map(|()| true)
+                });
+                match &renamed {
+                    Ok(true) => app.set_ok(format!("Renamed to \"{}\".", slot.name)),
+                    // Deleted while the name was typed. Saving would bring
+                    // back a preset someone removed, so the slot stays empty.
+                    Ok(false) => app.set_err(preset_gone_note(*i)),
+                    // Show the name the file still has, not the one typed.
+                    Err(_) => slot.name = before.unwrap_or(slot.name),
                 }
+                if !matches!(renamed, Ok(false)) {
+                    app.presets[*i] = Some(slot);
+                }
+                renamed.map(|_| ())
             } else {
                 Ok(())
             }
@@ -2006,6 +2477,8 @@ fn apply_action(
                 app.set_ok(format!("Renamed device to \"{name}\"."));
             }),
         DeviceAction::FactoryReset => send_if_connected(device, |d| d.factory_reset()).map(|()| {
+            // Erased, along with what a load that failed partway changed.
+            app.partly_loaded = None;
             // The presence poll sees the reboot as an unplug and reconnects.
             app.set_ok("Factory reset sent — device is restarting and reconnects automatically.");
         }),
@@ -2162,6 +2635,43 @@ fn recover_from_failure(
             None
         }
         ActionKind::FixedWrite | ActionKind::Write | ActionKind::Writes => {
+            // A load that failed once it was writing. Only a readback can say
+            // whether any of it landed, now or after a reconnect.
+            if let DeviceAction::LoadPreset(index) = action
+                && !landed
+                && let Some(before) = before
+            {
+                // A retry that fails too: what counts is how the settings were
+                // before the first, which left some of them changed.
+                let first = app.partly_loaded.take();
+                let playback_read =
+                    !app.playback_unread() && first.as_ref().is_none_or(|load| load.playback_read);
+                // On since before a first load that was to leave it on counts
+                // too: it is off now only because that load stopped.
+                let was_locked = before.mv6_gain_locked
+                    || first
+                        .as_ref()
+                        .is_some_and(|load| load.was_locked && load.locks_gain);
+                let before = first.map_or(before, |load| load.before);
+                let saved = app.presets[*index]
+                    .as_ref()
+                    .and_then(|slot| slot.mv6_gain_locked);
+                app.load_cut_short = Some(app::LoadCutShort {
+                    was_locked,
+                    locks_gain: saved.unwrap_or(was_locked),
+                    gain_lock_saved: saved.is_some(),
+                    playback_read,
+                    before,
+                });
+            }
+            // The re-read can't say whether this one landed.
+            let wrote_theme = matches!(action, DeviceAction::SetMv7LedPulsingTheme(_))
+                || matches!(action, DeviceAction::LoadPreset(i) if app.presets[*i]
+                    .as_ref()
+                    .is_some_and(|slot| slot.led_pulsing_theme.is_some()));
+            if wrote_theme {
+                app.device_state.led_pulsing_theme = None;
+            }
             let read = match device {
                 Some(dev) if !gone && !busy => match reload_state(app, dev) {
                     Ok(_) => true,
@@ -2211,17 +2721,31 @@ fn recover_from_failure(
     } else {
         e.to_string()
     };
+    // Before the error, which a status bar cuts short. Read back, the note
+    // says what to do; not yet, only that part of it may have landed.
+    // The read after another write that failed (the MV7's mute) can be the
+    // first since a load that did.
+    let load_note = match app.load_note.take() {
+        Some(note) => format!("{note} "),
+        None if matches!(action, DeviceAction::LoadPreset(_)) && app.load_cut_short.is_some() => {
+            format!("{}. ", app::PARTLY_LOADED)
+        }
+        None => String::new(),
+    };
     app.set_err(if gone {
-        format!("Device error: {e} — {}", lost_hint(device.as_ref()))
+        format!(
+            "{load_note}Device error: {e} — {}",
+            lost_hint(device.as_ref())
+        )
     } else {
         match read_back {
-            Some(true) => format!("Device error: {e}. {READ_BACK_NOTE}"),
+            Some(true) => format!("{load_note}Device error: {e}. {READ_BACK_NOTE}"),
             Some(false) if mute_unknown => {
-                format!("Device error: {e}. {MUTE_UNKNOWN_NOTE} {STATE_UNREAD_HINT}")
+                format!("{STATE_UNREAD_HINT} {MUTE_UNKNOWN_NOTE} Device error: {e}.")
             }
             Some(false) => match landed_unread {
                 Some(message) => message,
-                None => format!("Device error: {e}. {STATE_UNREAD_HINT}"),
+                None => format!("{STATE_UNREAD_HINT} {load_note}Device error: {e}."),
             },
             // Said without `e`'s context, so that it fits and names Busy.
             None if busy => match kind {
@@ -2255,11 +2779,16 @@ fn recover_from_failure(
             // The hint and the mute note go first, so that both fit an
             // 80-column status bar.
             None if app.state_unread && !gone && matches!(kind, ActionKind::Connection) => {
+                let e = readback_cause(&e);
                 if was_muted && !app.device_state.muted {
                     format!("{STATE_UNREAD_HINT} Mute shown OFF. {e}.")
                 } else {
                     format!("{STATE_UNREAD_HINT} {e}.")
                 }
+            }
+            // A mute the MV7 rejected: the one write sent while unread.
+            None if app.state_unread && !gone && matches!(kind, ActionKind::FixedWrite) => {
+                format!("{} Device error: {e}.", unread_hint(app))
             }
             None => match kind {
                 ActionKind::PresetFile | ActionKind::SavePreset => {
@@ -2390,14 +2919,14 @@ fn refresh(app: &mut App, device: &mut Option<ShureDevice>) -> Result<()> {
     let read_err = match read {
         Ok(skipped) => {
             app.device_connected = true;
-            app.set_ok(format!(
-                "State refreshed from device.{}",
-                skipped_note(&skipped)
-            ));
+            set_read_status(app, "State refreshed from device.", &skipped);
             // The device's input may have come up after it did (a replug):
-            // look for it again unless the meter already has it.
+            // look for it again unless the meter already has it. Also when
+            // the meter has gone silent: its stream ended (the audio server
+            // restarted), as a running one reads even silence.
             app.meter_restart_pending |=
-                !matches!(app.meter_input, Some(meter::MeterInput::Device(_)));
+                !matches!(app.meter_input, Some(meter::MeterInput::Device(_)))
+                    || app.meter_is_silent();
             return Ok(());
         }
         Err(e) => e,
@@ -2484,6 +3013,13 @@ fn reconnect(app: &mut App, device: &mut Option<ShureDevice>, why: Reopen) -> Re
             return Ok(());
         }
     };
+    // A new connection: the theme last chosen may no longer be the device's
+    // (a factory reset, MOTIV), nor the MV7's Mic Position and Tone, which are
+    // still carried for the next switch to Auto Level but not saved.
+    if matches!(why, Reopen::Replugged | Reopen::Refresh { lost: true, .. }) {
+        app.device_state.led_pulsing_theme = None;
+        app.device_state.auto_level_known = false;
+    }
     // Only an `r` that hasn't waited yet waits for the lock: the presence
     // poll would freeze the screen, and a second full wait after a busy read
     // would double it.
@@ -2503,10 +3039,8 @@ fn reconnect(app: &mut App, device: &mut Option<ShureDevice>, why: Reopen) -> Re
     match loaded {
         Ok(skipped) => {
             app.device_connected = true;
-            app.set_ok(format!(
-                "Reconnected to {name} — state loaded.{}",
-                skipped_note(&skipped)
-            ));
+            let read = format!("Reconnected to {name} — state loaded.");
+            set_read_status(app, &read, &skipped);
             Ok(())
         }
         Err(e) => {
@@ -2550,24 +3084,10 @@ fn reopen_failed_status(model: DeviceModel, e: &anyhow::Error) -> String {
     }
     const RETRYING: &str = " Retrying automatically.";
     let prefix = format!("Can't open {name}: ");
-    // `open_hid()`'s error, one line for the status bar: the cause, then its
-    // udev hint, which `--list` and the startup error give in full.
+    // "Retrying automatically." may be cut; the cause may not. The udev hint is
+    // left to `--list` and the startup error.
     let full = e.to_string();
-    let cause = full
-        .split(" Hint:")
-        .next()
-        .unwrap_or(&full)
-        .trim_end_matches('.');
-    // Too long for 80 columns ("Cannot open device: hidapi error: Failed to
-    // open a device with path '…': Permission denied"), its last part says
-    // why. "Retrying automatically." may be cut; the cause may not.
-    // Its closing period included: room for one more character than it has.
-    let fits = |cause: &str| prefix.chars().count() + cause.chars().count() < STATUS_FIT;
-    let cause = if fits(cause) {
-        cause
-    } else {
-        cause.rsplit(": ").next().unwrap_or(cause)
-    };
+    let cause = short_cause(&full, STATUS_FIT.saturating_sub(prefix.chars().count()));
     format!("{prefix}{cause}.{RETRYING}")
 }
 
@@ -2605,6 +3125,13 @@ const INPUT_CUT_SHORT_NOTE: &str =
 
 /// Longest preset name, in characters.
 const PRESET_NAME_MAX_CHARS: usize = 40;
+
+/// Whether a slot holds a file that couldn't be read, to keep or delete.
+fn unreadable_file(app: &App, index: usize) -> bool {
+    app.preset_problems[index]
+        .as_ref()
+        .is_some_and(PresetProblem::is_file)
+}
 
 /// Why `s` won't save over a preset slot whose file couldn't be read.
 /// `d` only deletes on the actions row, so on the name row the hint names ↓ first.
@@ -2664,8 +3191,7 @@ fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
 /// and remember it (`App::prompt_closed_by_device`) until the next key, so a
 /// failed readback after it holds back the Enter meant for it.
 fn close_prompts(app: &mut App) {
-    app.prompt_closed_by_device |=
-        app.confirming_factory_reset || app.confirming_preset_load.is_some();
+    app.prompt_closed_by_device |= prompt_open(app);
     app.confirming_factory_reset = false;
     app.confirming_preset_load = None;
 }
@@ -2675,6 +3201,8 @@ fn close_prompts(app: &mut App) {
 /// meant for what losing the device closed are held back, `r` is one of them
 /// (`App::input_cut_short`), so Esc comes first.
 fn never_read_status(app: &App, e: &dyn std::fmt::Display) -> String {
+    let e = e.to_string();
+    let e = readback_cause(&e);
     if app.input_cut_short {
         format!("Couldn't read the settings. Press Esc, then r to retry. {e}.")
     } else {
@@ -2772,6 +3300,11 @@ fn poll_presence(app: &mut App, device: &mut Option<ShureDevice>, seen_back: &mu
     // A failing reopen was present when it failed, even if no poll saw it.
     let seen = *seen_back || app.reopen_failing;
     match poll_step(app.device_connected, present, seen) {
+        // A mute sent while it was only shown as lost landed, and then it was
+        // unplugged: a replug can unmute it, so that mute is no longer known.
+        PollStep::Nothing if !present && app.device_state.muted => {
+            mark_disconnected(app, dev.model, RECONNECT_HINT);
+        }
         PollStep::Nothing | PollStep::WaitForBoot => {}
         // The OS device list no longer has it: unplugged.
         PollStep::MarkDisconnected => mark_disconnected(app, dev.model, RECONNECT_HINT),
@@ -2942,10 +3475,13 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
             app.prompt_closed_by_device = false;
             app.state_unread = true;
             app.settle_focus();
+            // The hint and the setting that couldn't be read go first, to fit
+            // an 80-column status bar.
             app.set_err(format!(
-                "{} (changed on the device). {e}. {}",
-                mode_line(app.device_state.mode),
-                unread_hint(app)
+                "{} {}. {} (changed on the device).",
+                unread_hint(app),
+                readback_cause(&e.to_string()),
+                mode_line(app.device_state.mode)
             ));
             return Some(live);
         }
@@ -3071,11 +3607,47 @@ fn unread_hint(app: &App) -> &'static str {
 fn skipped_note(skipped: &[String]) -> String {
     match skipped {
         [] => String::new(),
-        [only] => format!(" Couldn't read an optional setting: {only}."),
-        [first, ..] => format!(
-            " Couldn't read {} optional settings, first: {first}.",
-            skipped.len()
-        ),
+        [only] => format!(" Couldn't read {only}."),
+        [first, ..] => format!(" Couldn't read {} settings, first {first}.", skipped.len()),
+    }
+}
+
+/// The status after a full readback, `read`, and the optional settings it
+/// skipped. The first one after a preset load that stopped partway says so
+/// first, as an error: it is what shows whether the load changed anything.
+fn set_read_status(app: &mut App, read: &str, skipped: &[String]) {
+    let skipped = skipped_note(skipped);
+    match app.load_note.take() {
+        Some(note) => app.set_err(format!("{note} {read}{skipped}")),
+        None => app.set_ok(format!("{read}{skipped}")),
+    }
+}
+
+/// `e`, a failed readback's error, after a hint that already says settings
+/// couldn't be read: without repeating it, the setting's name fits an
+/// 80-column status bar.
+fn readback_cause(e: &str) -> &str {
+    e.strip_prefix("Couldn't read ").unwrap_or(e)
+}
+
+/// Carry the settings `read` can't hold over from the `shown` state, rather
+/// than show, save or write back their defaults: the MV7 reports Mic Position
+/// and Tone only in Auto Level, as part of its mode, and the MV7+ never
+/// reports its LED pulsing theme.
+fn keep_unreported(
+    shown: &protocol::DeviceState,
+    read: &mut protocol::DeviceState,
+    model: DeviceModel,
+) {
+    match model {
+        DeviceModel::Mv7 => {
+            if read.mode == InputMode::Manual {
+                (read.auto_position, read.auto_tone) = (shown.auto_position, shown.auto_tone);
+                read.auto_level_known = shown.auto_level_known;
+            }
+        }
+        DeviceModel::Mv7Plus => read.led_pulsing_theme = shown.led_pulsing_theme,
+        DeviceModel::Mvx2u | DeviceModel::Mvx2uGen2 | DeviceModel::Mv6 | DeviceModel::Mv6Gen2 => {}
     }
 }
 
@@ -3083,7 +3655,8 @@ fn skipped_note(skipped: &[String]) -> String {
 /// optional settings it couldn't read, for the caller's status message. If
 /// the readback fails, the app's state is left as it was.
 fn reload_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
-    let readback = dev.get_state()?;
+    let mut readback = dev.get_state()?;
+    keep_unreported(&app.device_state, &mut readback.state, dev.model);
     app.device_state = readback.state;
     app.mute_unconfirmed = false;
     app.reopen_failing = false;
@@ -3097,6 +3670,14 @@ fn reload_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
     app.input_cut_short = false;
     app.prompt_closed_by_device = false;
     app.device_state.serial_number = dev.serial_number.clone();
+    app.load_note = None;
+    if let Some(load) = app.load_cut_short.take() {
+        let note = load.note(&app.device_state, !app.playback_unread(), dev.model);
+        if note.is_some() {
+            app.partly_loaded = Some(load);
+        }
+        app.load_note = note;
+    }
     Ok(readback.skipped)
 }
 
@@ -3110,7 +3691,11 @@ fn resync_mv7_state(app: &mut App, device: &Option<ShureDevice>) -> Result<()> {
             DeviceModel::Mv7 => {
                 let skipped = reload_state(app, dev)?;
                 // Keep the caller's message ("Mode → …") and add the note to it.
-                app.status_message.push_str(&skipped_note(&skipped));
+                let note = skipped_note(&skipped);
+                if !note.is_empty() && !app.status_message.ends_with('.') {
+                    app.status_message.push('.');
+                }
+                app.status_message.push_str(&note);
                 Ok(())
             }
             DeviceModel::Mvx2u
@@ -3184,7 +3769,14 @@ fn refused_note(refused: &[String]) -> String {
 
 /// Status suffix for a saved Mute Button or Limiter the load left alone
 /// because the device's couldn't be read (`PresetSlot::apply_to_device_state()`).
-fn unread_note(slot: &PresetSlot, state: &protocol::DeviceState, model: DeviceModel) -> String {
+/// `limiter_unread` is the load's own word: the MV7's reads the mic itself, so
+/// one shown as unread may have loaded, and the other way round.
+fn unread_note(
+    slot: &PresetSlot,
+    state: &protocol::DeviceState,
+    limiter_unread: bool,
+    model: DeviceModel,
+) -> String {
     let mut note = String::new();
     if model.has_mute_button()
         && slot.mute_btn_disabled.is_some()
@@ -3195,7 +3787,7 @@ fn unread_note(slot: &PresetSlot, state: &protocol::DeviceState, model: DeviceMo
             None => app::not_loaded("Mute Button"),
         });
     }
-    if slot.limiter_enabled.is_some() && state.limiter_enabled.is_none() {
+    if slot.limiter_enabled.is_some() && limiter_unread {
         note.push_str(&app::not_loaded("Limiter"));
     }
     note
@@ -3241,11 +3833,12 @@ fn apply_preset_to_device(
     state: &protocol::DeviceState,
     model: DeviceModel,
     write_monitor_mix: bool,
-) -> Result<Vec<String>> {
+) -> Result<device::LoadOutcome> {
     send_if_connected(device, |d| match model {
         // Built on the mic's own fresh readback, so an unsaved setting keeps its value.
         DeviceModel::Mv7 => d.load_mv7_preset(
             |target| {
+                keep_unreported(state, target, model);
                 apply_preset_to_state(slot, target, model);
             },
             write_monitor_mix,
@@ -3254,9 +3847,11 @@ fn apply_preset_to_device(
         | DeviceModel::Mvx2uGen2
         | DeviceModel::Mv6
         | DeviceModel::Mv6Gen2
-        | DeviceModel::Mv7Plus => {
-            apply_binary_preset(d, slot, state, model, write_monitor_mix).map(|()| Vec::new())
-        }
+        | DeviceModel::Mv7Plus => apply_binary_preset(d, slot, state, model, write_monitor_mix)
+            .map(|()| device::LoadOutcome {
+                refused: Vec::new(),
+                limiter_unread: state.limiter_enabled.is_none(),
+            }),
     })
 }
 
@@ -3433,8 +4028,8 @@ fn write_mv7_plus_reverb_and_led(
     if slot.led_solid_theme.is_some() {
         d.set_mv7_led_solid_theme(state.led_solid_theme)?;
     }
-    if slot.led_pulsing_theme.is_some() {
-        d.set_mv7_led_pulsing_theme(state.led_pulsing_theme)?;
+    if let (Some(_), Some(theme)) = (slot.led_pulsing_theme, state.led_pulsing_theme) {
+        d.set_mv7_led_pulsing_theme(theme)?;
     }
     if slot.led_solid_rgb.is_some() {
         d.set_mv7_led_solid_color(state.led_solid_rgb)?;
@@ -3538,6 +4133,87 @@ mod tests {
         assert!(app.status_message.contains("read back"));
     }
 
+    /// What a load that stopped partway left is said once the device is read,
+    /// whole on an 80-column status bar, and not when it changed nothing.
+    #[test]
+    fn a_partly_loaded_preset_is_named_once_read() {
+        for model in MODELS {
+            let before = FakeDevice::seed_state(model);
+            let load = |gain_lock_saved| app::LoadCutShort {
+                before: before.clone(),
+                playback_read: true,
+                was_locked: false,
+                locks_gain: true,
+                gain_lock_saved,
+            };
+            let note = |now: &DeviceState| load(true).note(now, true, model);
+            // A mute or an unreadable theme isn't the load's doing.
+            let unchanged = DeviceState {
+                mv6_gain_locked: before.mv6_gain_locked,
+                muted: !before.muted,
+                led_pulsing_theme: None,
+                ..before.clone()
+            };
+            assert_eq!(note(&unchanged), None, "{model:?}");
+            let now = DeviceState {
+                gain_tenths: before.gain_tenths + 15,
+                mv6_gain_locked: false,
+                ..before.clone()
+            };
+            let note = note(&now).expect("the gain changed");
+            assert!(note.chars().count() <= STATUS_FIT, "{note}");
+            assert_eq!(note.contains("Gain Lock is off"), model.has_gain_lock());
+            // Loading a preset that didn't save Gain Lock again leaves it off.
+            let note = load(false).note(&now, true, model).expect("changed");
+            assert!(note.chars().count() <= STATUS_FIT, "{note}");
+            assert_eq!(
+                note.contains("then turn Gain Lock on"),
+                model.has_gain_lock()
+            );
+            // Switched on since the first load that failed, the lock is all a
+            // retry took away.
+            let retry = app::LoadCutShort {
+                was_locked: true,
+                gain_lock_saved: false,
+                ..load(true)
+            };
+            assert!(!retry.before.mv6_gain_locked);
+            let note = retry.note(&before, true, model);
+            assert_eq!(note.is_some(), model.has_gain_lock(), "{note:?}");
+        }
+    }
+
+    /// The setting's name shows on an 80-column status bar when an `r` or a
+    /// reconnect can't read it.
+    #[test]
+    fn a_failed_read_names_its_setting_within_80_columns() {
+        let app = App::default();
+        for (error, setting) in [
+            (
+                "Couldn't read Gain: no usable reply at feature 0x01 0x02",
+                "Gain:",
+            ),
+            (
+                "Couldn't read LED Live Interior Color: no usable reply",
+                "Color:",
+            ),
+            (
+                "Couldn't read 2 settings, first Gain: no usable reply",
+                "Gain:",
+            ),
+        ] {
+            let status = never_read_status(&app, &error);
+            let end = status.find(setting).map(|at| at + setting.len());
+            assert!(end.is_some_and(|end| end <= STATUS_FIT), "{status}");
+        }
+        let status = format!(
+            "State refreshed from device.{}",
+            skipped_note(&["Playback Level: no usable reply".into()])
+        );
+        let end = status.find("Level:").map(|at| at + "Level:".len());
+        assert!(end.is_some_and(|end| end <= STATUS_FIT), "{status}");
+    }
+
     #[test]
     fn a_preset_load_that_stops_partway_is_not_rolled_back() {
         // Mute and gain may already have landed; the state is unknown.
@@ -3559,6 +4235,11 @@ mod tests {
         );
         assert_eq!(app.device_state, loaded);
         assert!(app.state_unread, "the reconnect reads it back");
+        assert!(
+            app.status_message.starts_with(app::PARTLY_LOADED),
+            "{}",
+            app.status_message
+        );
 
         // A preset file failing to save touches no device state.
         let mut app = App::default();
@@ -3902,7 +4583,7 @@ mod tests {
         assert!(
             app.status_message
                 == "Mode → Auto Level, but the read after it failed — press r to retry. \
-                    No reply from the MV7 to \"micMute\".",
+                    Couldn't read Mute: no reply from the MV7 to \"micMute\".",
             "{}",
             app.status_message
         );
@@ -3932,11 +4613,94 @@ mod tests {
         assert!(app.status_is_error);
         let status = &app.status_message;
         assert!(
-            status.starts_with("Mode → Auto Level (changed on the device). Couldn't read"),
+            status.starts_with(&format!("{STATE_UNREAD_HINT} HPF: ")),
+            "{status}"
+        );
+        assert!(
+            status.ends_with(". Mode → Auto Level (changed on the device)."),
             "{status}"
         );
         assert!(!status.contains("Gain →"), "{status}");
         assert_eq!(status.matches(STATE_UNREAD_HINT).count(), 1, "{status}");
+    }
+
+    /// A successful `r` asks for the meter again when its stream has ended,
+    /// as after an audio server restart, though it was on the device's input;
+    /// not while it still reads.
+    #[test]
+    fn r_restarts_a_meter_that_went_silent() {
+        let mut device = Some(FakeDevice::new(DeviceModel::Mvx2uGen2).open());
+        let now = Instant::now();
+        let mut app = App {
+            device_model: DeviceModel::Mvx2uGen2,
+            meter_input: Some(meter::MeterInput::Device("Shure MVX2U".into())),
+            meter_clock: Some(now),
+            ..App::default()
+        };
+        app.peak_window.lock().expect("window").push(now, -600);
+        refresh(&mut app, &mut device).expect("refresh");
+        assert!(!app.meter_restart_pending, "silence is still a reading");
+
+        app.meter_clock = Some(now + Duration::from_secs(4));
+        refresh(&mut app, &mut device).expect("refresh");
+        assert!(app.meter_restart_pending);
+    }
+
+    /// A gain check doesn't go on listening to a meter that couldn't start, and
+    /// the error goes once a late start succeeds, but not another error.
+    #[test]
+    fn a_meter_that_cannot_start_stops_the_gain_check() {
+        for news in [MeterNews::Stalled, MeterNews::Failed("busy".to_string())] {
+            let mut app = App {
+                gain_check: Some(gain_check::GainCheck::Listening(
+                    gain_check::Listening::new(240, true),
+                )),
+                ..App::default()
+            };
+            show_meter_news(&mut app, news);
+            assert!(app.gain_check.is_none() && app.meter_unavailable);
+            assert!(app.status_is_error);
+            assert!(app.status_message.starts_with("Gain check stopped. Meter"));
+            assert!(
+                app.status_message.len() <= STATUS_FIT,
+                "{}",
+                app.status_message
+            );
+        }
+
+        let started = || MeterNews::Started(MeterInput::Default);
+        let mut app = App::default();
+        show_meter_news(&mut app, MeterNews::Stalled);
+        show_meter_news(&mut app, started());
+        assert!(!app.meter_unavailable && !app.status_is_error);
+
+        // Another error stays, also one the stall was added to.
+        app.set_err("Device error: x.");
+        show_meter_news(&mut app, started());
+        assert_eq!(app.status_message, "Device error: x.");
+        show_meter_news(&mut app, MeterNews::Stalled);
+        assert!(app.status_message.ends_with(METER_STALLED));
+        show_meter_news(&mut app, started());
+        assert_eq!(app.status_message, "Device error: x.");
+        assert!(app.status_is_error);
+    }
+
+    /// With two of a model connected, the product name could match the other
+    /// one's input, so the meter gets only the serial to look for.
+    #[test]
+    fn a_product_name_shared_by_two_devices_is_not_used() {
+        let found = |model| device::DeviceInfo {
+            path: String::new(),
+            serial: String::new(),
+            model,
+            not_genuine: false,
+        };
+        let product = || Some("Shure MV7+".to_string());
+        let (plus, mv6) = (DeviceModel::Mv7Plus, DeviceModel::Mv6);
+        let one = [found(plus), found(mv6)];
+        assert_eq!(distinct_product(&one, plus, product()), product());
+        let two = [found(plus), found(mv6), found(plus)];
+        assert_eq!(distinct_product(&two, plus, product()), None);
     }
 
     /// Losing the device inside `step()` clears `meter_input` and `peak_window`
@@ -4131,6 +4895,314 @@ mod tests {
             .state;
         assert!(!mic.muted);
         assert_eq!(mic.gain_tenths, 255);
+    }
+
+    /// A held Enter's repeats arrive as presses, the first after a longer
+    /// pause: it opens a prompt but never confirms it, nor do two presses in a
+    /// row. One that stands alone does, and another key right after cancels it.
+    #[test]
+    fn only_an_enter_that_stands_alone_confirms_a_prompt() {
+        let model = DeviceModel::Mvx2uGen2;
+        // When Enter is pressed, in ms from the first, which opens the prompt.
+        let run = |presses: &[u64], then: Option<KeyCode>| {
+            let fake = FakeDevice::new(model);
+            let mut device = Some(fake.open());
+            let mut app = App {
+                device_model: model,
+                ..App::default()
+            };
+            load_initial_state(&mut app, device.as_ref());
+            app.active_tab = app::Tab::Info;
+            app.focus = app::Focus::FactoryReset;
+            let start = Instant::now();
+            let mut loop_state = LoopState::new(start);
+            let hits = mouse::HitMap::default();
+            let mut pass = |app: &mut App, key: Option<KeyCode>, ms: u64| {
+                let event = key.map(|code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+                let now = start + Duration::from_millis(ms);
+                step(app, &mut device, &hits, true, event, now, &mut loop_state);
+            };
+            for ms in presses {
+                pass(&mut app, Some(KeyCode::Enter), *ms);
+            }
+            let last = presses.last().expect("a press");
+            if then.is_some() {
+                pass(&mut app, then, last + 20);
+            }
+            for idle in 1..8 {
+                pass(&mut app, None, last + 50 * idle);
+            }
+            let reset = fake.log_since(0).iter().any(|packet| {
+                matches!(&packet.kind, fake_hid::PacketKind::Set { feature, .. }
+                    if feature == "FACTORY_RESET")
+            });
+            (reset, app.confirming_factory_reset)
+        };
+        let held = [0, 500, 533, 566, 600];
+        assert_eq!(run(&held, None), (false, true), "held");
+        assert_eq!(run(&[0, 120], None), (false, true), "twice in a row");
+        assert_eq!(run(&[0, 500], None), (true, false), "a press of its own");
+        assert_eq!(run(&[0, 500, 533, 1200], None), (true, false), "let go");
+        assert_eq!(run(&[0, 500], Some(KeyCode::Esc)), (false, false), "Esc");
+    }
+
+    /// What can come between the confirming Enter and its confirmation: a
+    /// wheel tick or click the prompt ignores doesn't drop it, `q` cancels it
+    /// and says so before a second one quits, and it confirms nothing while the
+    /// size notice hides the prompt or once another Enter follows.
+    #[test]
+    fn a_confirming_enter_is_never_dropped_without_a_word() {
+        let model = DeviceModel::Mvx2uGen2;
+        let press = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let mouse = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column: 0,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        // `events` in ms after the confirming Enter, and whether the screen
+        // fits from then on.
+        let run_then = |events: Vec<(u64, Event)>, fits: bool, reopen: bool| {
+            let fake = FakeDevice::new(model);
+            let mut device = Some(fake.open());
+            let mut app = App {
+                device_model: model,
+                ..App::default()
+            };
+            load_initial_state(&mut app, device.as_ref());
+            app.active_tab = app::Tab::Info;
+            app.focus = app::Focus::FactoryReset;
+            let start = Instant::now();
+            let mut loop_state = LoopState::new(start);
+            let hits = mouse::HitMap::default();
+            let mut pass = |app: &mut App, event, fits, ms| {
+                let now = start + Duration::from_millis(ms);
+                step(app, &mut device, &hits, fits, event, now, &mut loop_state);
+            };
+            pass(&mut app, Some(press(KeyCode::Enter)), true, 0);
+            pass(&mut app, Some(press(KeyCode::Enter)), true, 500);
+            for (ms, event) in events {
+                pass(&mut app, Some(event), fits, 500 + ms);
+            }
+            app.confirming_factory_reset |= reopen;
+            for idle in 1..6 {
+                pass(&mut app, None, fits, 700 + 50 * idle);
+            }
+            let reset = fake.log_since(0).iter().any(|packet| {
+                matches!(&packet.kind, fake_hid::PacketKind::Set { feature, .. }
+                    if feature == "FACTORY_RESET")
+            });
+            (reset, app.should_quit, app.status_message)
+        };
+        let run = |events, fits| run_then(events, fits, false);
+        for kind in [
+            MouseEventKind::ScrollDown,
+            MouseEventKind::Down(MouseButton::Right),
+            MouseEventKind::Moved,
+        ] {
+            let (reset, quit, _) = run(vec![(50, mouse(kind))], true);
+            assert!(reset && !quit, "{kind:?}");
+        }
+        let click = mouse(MouseEventKind::Down(MouseButton::Left));
+        let (reset, _, status) = run(vec![(50, click.clone())], true);
+        assert!(!reset);
+        assert_eq!(status, "Factory reset cancelled.");
+        let (reset, ..) = run_then(vec![(50, click)], true, true);
+        assert!(!reset, "confirmed the prompt opened after it");
+
+        let (reset, quit, status) = run(vec![(50, press(KeyCode::Char('q')))], true);
+        assert!(!reset && !quit);
+        assert_eq!(status, "Factory reset cancelled. Press q again to quit.");
+        let twice = vec![
+            (50, press(KeyCode::Char('q'))),
+            (90, press(KeyCode::Char('q'))),
+        ];
+        let (reset, quit, _) = run(twice, true);
+        assert!(!reset && quit);
+
+        let (reset, ..) = run(vec![(50, Event::Resize(60, 20))], false);
+        assert!(!reset, "hidden by the size notice");
+        // Behind a slow poll: the repeat after the resize is still to come.
+        let late = vec![(200, Event::Resize(90, 30)), (201, press(KeyCode::Enter))];
+        let (reset, ..) = run(late, true);
+        assert!(!reset, "a repeat was waiting");
+    }
+
+    /// A key held since it opened a device in the picker acts on nothing in the
+    /// main screen; let go and pressed again, or another key, it does.
+    #[test]
+    fn a_key_held_from_the_picker_does_nothing() {
+        for model in MODELS {
+            // When `code` is pressed, in ms after it opened the device.
+            let run = |code, presses: &[u64]| {
+                let fake = FakeDevice::new(model);
+                let mut device = Some(fake.open());
+                let mut app = App {
+                    device_model: model,
+                    ..App::default()
+                };
+                load_initial_state(&mut app, device.as_ref());
+                let start = Instant::now();
+                let mut loop_state = LoopState::new(start);
+                loop_state.picker_key = Some(HeldKey {
+                    code: KeyCode::Enter,
+                    until: start + FIRST_REPEAT_MAX,
+                });
+                let hits = mouse::HitMap::default();
+                for ms in presses {
+                    let event = Some(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+                    let now = start + Duration::from_millis(*ms);
+                    step(
+                        &mut app,
+                        &mut device,
+                        &hits,
+                        true,
+                        event,
+                        now,
+                        &mut loop_state,
+                    );
+                }
+                app.device_state.mode
+            };
+            let held = [500, 533, 566, 600, 633, 666, 900, 1190];
+            assert_eq!(run(KeyCode::Enter, &held), InputMode::Manual, "{model:?}");
+            assert_eq!(run(KeyCode::Enter, &[1100]), InputMode::Auto, "{model:?}");
+            assert_eq!(
+                run(KeyCode::Enter, &[500, 533, 900]),
+                InputMode::Auto,
+                "{model:?}"
+            );
+            assert_eq!(run(KeyCode::Char(' '), &[500]), InputMode::Auto);
+        }
+    }
+
+    /// Repeats that queued up behind a slow read or write are still repeats, of
+    /// a key held since the picker and of an Enter on a prompt, however long it
+    /// took. Once nothing waited for a while, the next press is a new one.
+    #[test]
+    fn a_held_key_is_still_held_behind_a_slow_device() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let mut loop_state = LoopState::new(start);
+        loop_state.picker_key = Some(HeldKey {
+            code: KeyCode::Enter,
+            until: at(300),
+        });
+        assert!(loop_state.held_from_picker(&enter, at(100)));
+        loop_state.input_waited(Duration::from_millis(700));
+        assert!(loop_state.held_from_picker(&enter, at(800)));
+        assert!(!loop_state.held_from_picker(&enter, at(1200)));
+
+        loop_state.last_enter = Some(at(2000));
+        loop_state.input_waited(Duration::from_millis(700));
+        loop_state.enter_on_prompt(at(2700));
+        assert!(loop_state.confirm_due.is_none(), "a repeat");
+        loop_state.enter_on_prompt(at(3100));
+        assert!(loop_state.confirm_due.is_some(), "a press of its own");
+    }
+
+    /// The whole load is one turn at the device, so another shurectl can't come
+    /// between the Gain Lock unlock and re-lock.
+    #[test]
+    fn a_preset_load_takes_one_turn_at_the_device() {
+        for model in MODELS {
+            let state = FakeDevice::seed_state(model);
+            // Other values than the device's, or the MV7 has nothing to write.
+            let saved = protocol::DeviceState {
+                gain_tenths: 120,
+                monitor_mix: 10,
+                ..state.clone()
+            };
+            let slot = PresetSlot::from_device_state("", &saved, model);
+            let dev = FakeDevice::new(model).open();
+            let turns = dev.turns();
+            apply_preset_to_device(&Some(dev), &slot, &state, model, true).expect("loaded");
+            assert_eq!(turns(), 1, "{model:?}");
+        }
+    }
+
+    /// A held arrow key's repeats that wait behind a slow write go out as one,
+    /// so the gain stops when the key is let go; one press alone goes out at
+    /// once, and another key writes what is pending first.
+    #[test]
+    fn a_held_arrows_waiting_repeats_are_written_as_one() {
+        for model in MODELS {
+            let fake = FakeDevice::new(model);
+            let mut device = Some(fake.open());
+            let mut app = App {
+                device_model: model,
+                ..App::default()
+            };
+            load_initial_state(&mut app, device.as_ref());
+            app.focus = app::Focus::Gain;
+            let now = Instant::now();
+            let mut loop_state = LoopState::new(now);
+            let hits = mouse::HitMap::default();
+            let gains = |from: usize| {
+                let packets = fake.log_since(from);
+                let gain_set = |packet: &&fake_hid::Packet| match &packet.kind {
+                    fake_hid::PacketKind::Set { feature, .. } => feature == "GAIN",
+                    fake_hid::PacketKind::Text { line, .. } => line.starts_with("inputGain "),
+                    fake_hid::PacketKind::Get { .. }
+                    | fake_hid::PacketKind::Confirm
+                    | fake_hid::PacketKind::Refused { .. } => false,
+                };
+                packets.iter().filter(gain_set).count()
+            };
+            let mut pass = |app: &mut App, key: Option<KeyCode>, more_queued| {
+                loop_state.more_queued = more_queued;
+                let event = key.map(|code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+                step(app, &mut device, &hits, true, event, now, &mut loop_state);
+            };
+            let start = fake.log_len();
+            let before = app.device_state.gain_tenths;
+            pass(&mut app, Some(KeyCode::Left), false);
+            let step_tenths = before - app.device_state.gain_tenths;
+            assert_eq!(gains(start), 1, "{model:?}: one press");
+
+            let start = fake.log_len();
+            for more_queued in [true, true, true, false] {
+                pass(&mut app, Some(KeyCode::Left), more_queued);
+            }
+            assert_eq!(gains(start), 0, "{model:?}: still waiting");
+            pass(&mut app, None, false);
+            assert_eq!(gains(start), 1, "{model:?}: four repeats");
+            let now_shown = app.device_state.gain_tenths;
+            assert_eq!(now_shown, before - 5 * step_tenths, "{model:?}");
+
+            let start = fake.log_len();
+            pass(&mut app, Some(KeyCode::Left), true);
+            pass(&mut app, Some(KeyCode::Down), false);
+            assert_eq!(gains(start), 1, "{model:?}: before the next key");
+            assert_ne!(app.focus, app::Focus::Gain, "{model:?}");
+            let held = fake.open().get_state().expect("readback").state;
+            assert_eq!(held.gain_tenths, now_shown - step_tenths, "{model:?}");
+        }
+    }
+
+    /// A rescan says what it is doing before it blocks the picker, also where
+    /// the selected device shows why it couldn't be read.
+    #[test]
+    fn a_rescan_says_so_over_a_rows_reason() {
+        let mut picker = picker::Picker::new(vec![picker::PickerRow {
+            busy: true,
+            serial: None,
+            name: None,
+            problem: None,
+            not_genuine: false,
+            path: "fake".into(),
+            model: DeviceModel::Mv7Plus,
+        }]);
+        let (width, height) = ui::MIN_SIZE;
+        let mut terminal =
+            Terminal::new(ratatui::backend::TestBackend::new(width, height)).expect("terminal");
+        scan_into(&mut terminal, &mut picker, Vec::new()).expect("draw");
+        let drawn = terminal.backend().to_string();
+        assert!(drawn.contains("Looking for Shure devices…"), "{drawn}");
+        assert!(picker.rows.is_empty());
     }
 
     /// Wheel ticks against a clamped bound send no traffic, a burst that hits
@@ -4653,6 +5725,20 @@ mod tests {
                 assert!(status.ends_with("Retrying automatically."), "{status}");
             }
         }
+        // The picker's, from `open_path()`: two lines, and the path named twice.
+        let picker = open_failed_status(&anyhow::anyhow!(
+            "Cannot open /dev/hidraw12: hidapi error: failed to open device with path \
+             /dev/hidraw12: Permission denied (os error 13)\nHint: ensure the udev rule is \
+             installed, or run with sudo."
+        ));
+        assert_eq!(
+            picker,
+            "Can't open: Permission denied (os error 13). Hint: ensure the udev rule is \
+             installed, or run with sudo."
+        );
+        // Unplugged while listed: the key that helps, in full.
+        let gone = open_failed_status(&device::NotListed("/dev/hidraw3".into()).into());
+        assert_eq!(gone, "It's no longer connected. Press r to rescan.");
         // Several devices it could be: what to do, in full on every model.
         let several = anyhow::Error::new(device::Ambiguous("more than one".into()));
         for model in MODELS {
@@ -4688,53 +5774,6 @@ mod tests {
         assert!(!app.status_is_error);
     }
 
-    /// An MV7 preset load lands under its own lock, and the full re-read
-    /// after it is a second exchange. Busy there must not put back the
-    /// values from before the load, which the mic no longer has: the screen
-    /// keeps the preset, marked unread, and the status says why.
-    #[test]
-    fn a_busy_re_read_after_an_mv7_preset_load_keeps_the_preset() {
-        let fake = FakeDevice::new(DeviceModel::Mv7);
-        let device = Some(fake.open());
-        let loaded = DeviceState {
-            gain_tenths: 100,
-            ..DeviceState::default()
-        };
-        let mut app = App {
-            device_model: DeviceModel::Mv7,
-            device_connected: true,
-            device_state: loaded.clone(),
-            ..App::default()
-        };
-        let before = DeviceState {
-            gain_tenths: 300,
-            ..DeviceState::default()
-        };
-        let start = fake.log_len();
-        let busy = anyhow::Error::new(device::Busy).context(WriteLanded(
-            "Loaded \"Talk\", but the read after it failed".into(),
-        ));
-        recover_from_failure(
-            &mut app,
-            &device,
-            &DeviceAction::LoadPreset(0),
-            Some(before),
-            &busy,
-        );
-        assert_eq!(app.device_state, loaded);
-        assert!(app.state_unread && app.device_connected);
-        assert!(fake.log_since(start).is_empty(), "re-read");
-        assert!(
-            app.status_message
-                == format!(
-                    "Loaded \"Talk\", but the read after it failed — press r to retry. {}.",
-                    device::Busy
-                ),
-            "{}",
-            app.status_message
-        );
-    }
-
     /// `r` on a busy device sent nothing, so it doesn't say "try again" about
     /// a write; the settings shown are still the ones read.
     #[test]
@@ -4753,38 +5792,51 @@ mod tests {
         assert!(app.device_connected);
     }
 
-    /// A mode switch whose re-read finds the device busy keeps the switch
-    /// and marks the rest unread, without waiting on the lock again.
+    /// A mode switch or an MV7 preset load lands under its own lock, and the
+    /// full re-read after it is a second exchange. Busy there must not put back
+    /// the values from before, which the mic no longer has: the screen keeps
+    /// what was written, marked unread, the status says why, and nothing waits
+    /// on the lock again.
     #[test]
-    fn a_busy_re_read_after_a_landed_switch_marks_the_state_unread() {
-        let fake = FakeDevice::new(DeviceModel::Mvx2u);
-        let device = Some(fake.open());
-        let mut app = App {
-            device_model: DeviceModel::Mvx2u,
-            device_connected: true,
-            device_state: DeviceState {
-                mode: InputMode::Manual,
-                ..DeviceState::default()
-            },
-            ..App::default()
-        };
-        let before = DeviceState {
-            mode: InputMode::Auto,
+    fn a_busy_re_read_after_a_landed_write_keeps_what_was_written() {
+        let state = |mode, gain_tenths| DeviceState {
+            mode,
+            gain_tenths,
             ..DeviceState::default()
         };
-        let start = fake.log_len();
-        let busy = anyhow::Error::new(device::Busy)
-            .context(WriteLanded(mode_switched_note(InputMode::Manual)));
-        recover_from_failure(
-            &mut app,
-            &device,
-            &DeviceAction::SetMode(InputMode::Manual),
-            Some(before),
-            &busy,
-        );
-        assert_eq!(app.device_state.mode, InputMode::Manual);
-        assert!(app.state_unread && app.device_connected);
-        assert!(fake.log_since(start).is_empty(), "re-read");
+        for (model, action, before, written, note) in [
+            (
+                DeviceModel::Mvx2u,
+                DeviceAction::SetMode(InputMode::Manual),
+                state(InputMode::Auto, 300),
+                state(InputMode::Manual, 300),
+                mode_switched_note(InputMode::Manual),
+            ),
+            (
+                DeviceModel::Mv7,
+                DeviceAction::LoadPreset(0),
+                state(InputMode::Auto, 300),
+                state(InputMode::Auto, 100),
+                "Loaded \"Talk\", but the read after it failed".into(),
+            ),
+        ] {
+            let fake = FakeDevice::new(model);
+            let device = Some(fake.open());
+            let mut app = App {
+                device_model: model,
+                device_connected: true,
+                device_state: written.clone(),
+                ..App::default()
+            };
+            let start = fake.log_len();
+            let status = format!("{note} — press r to retry. {}.", device::Busy);
+            let busy = anyhow::Error::new(device::Busy).context(WriteLanded(note));
+            recover_from_failure(&mut app, &device, &action, Some(before), &busy);
+            assert_eq!(app.device_state, written, "{model:?}");
+            assert!(app.state_unread && app.device_connected, "{model:?}");
+            assert!(fake.log_since(start).is_empty(), "{model:?}: re-read");
+            assert_eq!(app.status_message, status, "{model:?}");
+        }
     }
 
     /// Load `slot` on `fake` the way the Presets tab does, from a shown state
@@ -4852,7 +5904,7 @@ mod tests {
         apply_preset_to_state(&slot, &mut app.device_state, model);
         assert_eq!(app.device_state.mute_btn_disabled, None);
         assert_eq!(
-            unread_note(&slot, &app.device_state, model),
+            unread_note(&slot, &app.device_state, false, model),
             " Mute Button not loaded: its state could not be read."
         );
         let old_firmware = DeviceState {
@@ -4860,11 +5912,14 @@ mod tests {
             ..app.device_state.clone()
         };
         assert_eq!(
-            unread_note(&slot, &old_firmware, model),
+            unread_note(&slot, &old_firmware, false, model),
             " Mute Button not loaded: it needs firmware 1.4.0+."
         );
         // A model without the setting reads none, and has nothing to load it into.
-        assert_eq!(unread_note(&slot, &old_firmware, DeviceModel::Mvx2u), "");
+        assert_eq!(
+            unread_note(&slot, &old_firmware, false, DeviceModel::Mvx2u),
+            ""
+        );
         apply_preset_to_device(&device, &slot, &app.device_state, model, true)
             .expect("load other settings");
         assert!(!fake.log_since(start).iter().any(|packet| {
@@ -4879,7 +5934,7 @@ mod tests {
             .expect("readback")
             .state;
         assert_eq!(state.mute_btn_disabled, Some(false));
-        assert_eq!(unread_note(&slot, &state, model), "");
+        assert_eq!(unread_note(&slot, &state, false, model), "");
     }
 
     /// An unread Playback Level (the MV6's optional read, #99) holds a
@@ -4986,12 +6041,13 @@ mod tests {
         };
         let write_monitor_mix = apply_preset_to_state(&slot, &mut app.device_state, model);
         assert_eq!(app.device_state.limiter_enabled, None);
+        let outcome =
+            apply_preset_to_device(&device, &slot, &app.device_state, model, write_monitor_mix)
+                .expect("load other settings");
         assert_eq!(
-            unread_note(&slot, &app.device_state, model),
+            unread_note(&slot, &app.device_state, outcome.limiter_unread, model),
             " Limiter not loaded: its state could not be read."
         );
-        apply_preset_to_device(&device, &slot, &app.device_state, model, write_monitor_mix)
-            .expect("load other settings");
         assert!(!fake.log_since(start).iter().any(|packet| {
             matches!(&packet.kind, fake_hid::PacketKind::Text { line, .. }
                 if line.starts_with("setBlock 1F"))
@@ -5037,8 +6093,12 @@ mod tests {
 
         // The MV7 builds the preset on its own readback: an MV7+ preset has no
         // EQ preset, so the mic keeps Presence Boost however stale the screen is.
-        let mv7plus =
-            PresetSlot::from_device_state("MV7+", &DeviceState::default(), DeviceModel::Mv7Plus);
+        // In Manual, as the MV7 writes its EQ only there.
+        let manual = DeviceState {
+            mode: InputMode::Manual,
+            ..DeviceState::default()
+        };
+        let mv7plus = PresetSlot::from_device_state("MV7+", &manual, DeviceModel::Mv7Plus);
         let mv7 = FakeDevice::with_state(
             DeviceModel::Mv7,
             DeviceState {
@@ -5199,38 +6259,6 @@ mod tests {
         assert!(Cli::try_parse_from(["shurectl", "--preset", "1", "--mute"]).is_err());
     }
 
-    #[test]
-    fn cli_rejects_demo_combined_with_list() {
-        Cli::command().debug_assert();
-        for args in [
-            &["shurectl", "--demo", "--list"][..],
-            &["shurectl", "--list", "--demo"][..],
-            &["shurectl", "--demo", "mv6", "--list"][..],
-            &["shurectl", "--demo", "invalid", "--list"][..],
-            &["shurectl", "--list", "--demo", "invalid"][..],
-            &["shurectl", "-d", "-l"][..],
-            &["shurectl", "-l", "-d"][..],
-            &["shurectl", "-ld"][..],
-        ] {
-            let err = Cli::try_parse_from(args)
-                .err()
-                .unwrap_or_else(|| panic!("{args:?} must be rejected"));
-            assert_eq!(
-                err.kind(),
-                clap::error::ErrorKind::ArgumentConflict,
-                "{args:?} should fail with ArgumentConflict, got {err}"
-            );
-        }
-        assert!(Cli::try_parse_from(["shurectl", "--list"]).is_ok());
-        assert!(Cli::try_parse_from(["shurectl", "--demo"]).is_ok());
-        assert!(Cli::try_parse_from(["shurectl", "--demo", "mv6"]).is_ok());
-        #[cfg(feature = "qa")]
-        {
-            assert!(Cli::try_parse_from(["shurectl", "--qa", "--demo", "mv6"]).is_ok());
-            assert!(Cli::try_parse_from(["shurectl", "--qa", "--list"]).is_err());
-        }
-    }
-
     fn device_name_focused(model: DeviceModel, name: &str) -> App {
         let mut app = App {
             device_model: model,
@@ -5325,7 +6353,7 @@ mod tests {
             focus: app::Focus::PresetName(0),
             ..App::default()
         };
-        app.preset_unreadable[0] = true;
+        app.preset_problems[0] = Some(PresetProblem::File("line 1: broken".to_string()));
 
         assert!(handle_key(&mut app, KeyCode::Char('s'), KeyModifiers::NONE).is_none());
         assert!(app.status_is_error);
@@ -5586,6 +6614,61 @@ mod tests {
             // for a later failed readback to hold back.
             assert!(!app.prompt_closed_by_device);
             assert!(!app.input_cut_short);
+        }
+    }
+
+    /// A name set elsewhere may hold characters shurectl can't send: the
+    /// editor opens without them, so what is typed is what is written, and a
+    /// name of nothing else is refused as empty.
+    #[test]
+    fn renaming_starts_from_the_characters_that_can_be_sent() {
+        for (name, draft) in [("Café Mic", "Caf Mic"), ("麦克风", "")] {
+            let mut app = App {
+                device_model: DeviceModel::Mvx2uGen2,
+                active_tab: app::Tab::Info,
+                focus: app::Focus::DeviceName,
+                ..App::default()
+            };
+            app.device_state.device_name = name.to_string();
+            assert!(handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE).is_none());
+            assert_eq!(app.name_draft, draft);
+            let action = handle_key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+            if draft.is_empty() {
+                assert!(action.is_none());
+                assert_eq!(app.status_message, "The device name can't be empty.");
+            } else {
+                assert!(matches!(action, Some(DeviceAction::RenameDevice(sent)) if sent == draft));
+            }
+        }
+    }
+
+    /// A failed load makes the MV7+ pulsing theme unknown only if the preset
+    /// held one: nothing else in the load writes it.
+    #[test]
+    fn a_failed_load_forgets_only_a_pulsing_theme_it_wrote() {
+        let theme = Some(protocol::LedPulsingTheme::Shure);
+        for (saved, left) in [(None, theme), (theme, None)] {
+            let device = Some(FakeDevice::new(DeviceModel::Mv7Plus).open());
+            let mut app = App {
+                device_model: DeviceModel::Mv7Plus,
+                ..App::default()
+            };
+            app.device_state.led_pulsing_theme = saved;
+            app.presets[0] = Some(PresetSlot::from_device_state(
+                "",
+                &app.device_state,
+                DeviceModel::Mv7Plus,
+            ));
+            app.device_state.led_pulsing_theme = theme;
+            let action = DeviceAction::LoadPreset(0);
+            recover_from_failure(
+                &mut app,
+                &device,
+                &action,
+                None,
+                &anyhow::anyhow!("no answer"),
+            );
+            assert_eq!(app.device_state.led_pulsing_theme, left, "saved {saved:?}");
         }
     }
 
@@ -5861,16 +6944,6 @@ mod tests {
     }
 
     #[test]
-    fn hid_failures_count_as_disconnects_and_refusals_do_not() {
-        let gone = anyhow::Error::new(device::Disconnected("HID read failed".into()));
-        assert!(is_disconnect(&gone));
-        assert!(is_disconnect(&gone.context("Could not read device state")));
-        assert!(!is_disconnect(&anyhow::anyhow!(
-            "The MV7 rejected \"lock on\""
-        )));
-    }
-
-    #[test]
     fn presence_poll_marks_loss_and_reconnects_after_one_more_poll() {
         use PollStep::*;
         for (connected, present, seen_back, expected) in [
@@ -5902,12 +6975,12 @@ mod tests {
     fn skipped_note_is_empty_or_names_the_first_query() {
         assert_eq!(skipped_note(&[]), "");
         assert_eq!(
-            skipped_note(&["feature 0x01 0x99".into()]),
-            " Couldn't read an optional setting: feature 0x01 0x99."
+            skipped_note(&["Limiter: no usable reply".into()]),
+            " Couldn't read Limiter: no usable reply."
         );
         assert_eq!(
-            skipped_note(&["feature 0x01 0x99".into(), "feature 0x02 0x77".into()]),
-            " Couldn't read 2 optional settings, first: feature 0x01 0x99."
+            skipped_note(&["Limiter: no usable reply".into(), "Mute Button: …".into()]),
+            " Couldn't read 2 settings, first Limiter: no usable reply."
         );
     }
 
@@ -6017,7 +7090,7 @@ mod tests {
             led_brightness: LedBrightness::Max,
             led_live_theme: LedLiveTheme::Space,
             led_solid_theme: LedSolidTheme::Custom,
-            led_pulsing_theme: LedPulsingTheme::Custom,
+            led_pulsing_theme: Some(LedPulsingTheme::Custom),
             led_solid_rgb: [1, 2, 3],
             led_pulsing_rgb: [4, 5, 6],
             led_live_edge_rgb: [7, 8, 9],

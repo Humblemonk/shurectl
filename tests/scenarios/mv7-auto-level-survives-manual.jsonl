@@ -1,0 +1,27 @@
+{"scenario": "mv7-auto-level-survives-manual", "models": ["mv7"], "modes": ["fake"]}
+{"expect": {"state": {"mode": "Manual", "auto_level_known": false}}}
+{"key": "Enter"}
+{"expect": {"state": {"auto_level_known": true}}}
+{"click_on": "Mic Position:"}
+{"key": "Enter"}
+{"click_on": "Tone:  "}
+{"key": "Enter"}
+{"expect": {"text_sent": "dspMode 07", "state": {"auto_position": "Far", "auto_tone": "Bright"}}}
+{"click_on": "Manual"}
+{"expect": {"focus": "Mode"}}
+{"key": "Enter"}
+{"expect": {"text_sent": "dspMode 01", "state": {"mode": "Manual"}}}
+{"key": "r"}
+{"expect": {"state": {"mode": "Manual", "auto_level_known": true}}}
+{"click_on": "Mode:"}
+{"key": "Enter"}
+{"expect": {"text_sent": "dspMode 07", "state": {"mode": "Auto", "auto_position": "Far", "auto_tone": "Bright"}}}
+{"click_on": "Mode:"}
+{"key": "Enter"}
+{"expect": {"state": {"mode": "Manual", "auto_level_known": true}}}
+{"device": "unplug"}
+{"tick": 2100}
+{"device": "replug"}
+{"tick": 2100}
+{"tick": 2100}
+{"expect": {"connected": true, "state": {"mode": "Manual", "auto_level_known": false}}}

@@ -37,7 +37,9 @@ CRC-16/ANSI covers 0x11 up to the CRC
   comes only when the SET changes the value (every changing SET got one, no same-value SET
   did; re-count by mike-callahan, 2026-10-31), so a same-value SET costs one harmless ack
   timeout. Ack and echo came 9–19 ms after the CONFIRM, so the 15 ms wait can leave one
-  queued; every readback and live poll drains queued input first. For stale values after a
+  queued or still on its way; every live poll drains queued input first, and every full readback
+  waits until nothing has come for 20 ms (`QUIET_INPUT_MS`), 250 ms at most
+  (`QUIET_INPUT_WAIT`). For stale values after a
   preset load or refresh, change a value with SET + CONFIRM and time and count the reports
   that arrive: too few acks is harmless, too slow or too many is the bug
 - **State readback:** there is no monolithic GET_STATE. `device.rs::get_state()` issues
@@ -203,7 +205,8 @@ and the binary `send_set()`/`send_get_past_strays()` refuse to run on the MV7.
   every write. Without that, a stale one is read as the reply to the next command
 - `dspMode` holds mode, mic position and tone together, and changing it also resets EQ and
   compressor (entering Auto) or reports a new gain (leaving it). `main.rs` re-reads the full
-  state after any such change
+  state after any such change. In Manual it holds no position or tone, so `keep_unreported()`
+  carries the last known ones over for the switch back; what MOTIV sends then is unconfirmed
 - Map a new block by snapshotting `getBlock` before and after one change in MOTIV. MOTIV's
   exact command strings are in its bundled `ndl-addon.node` (`strings -a`), but that addon
   is shared with other Shure devices

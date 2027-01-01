@@ -10,7 +10,11 @@
 {"expect": {"status": "Tone → Natural"}}
 {"key": "Left", "repeat": 2}
 {"expect": {"status": "Tone → 20% Dark"}}
-{"key": "Right", "repeat": 15}
+{"key": "Left", "repeat": 15}
+{"expect": {"status": "Tone → 100% Dark"}}
+{"key": "Left"}
+{"expect": {"no_packets": true, "status": "Tone → 100% Dark"}}
+{"key": "Right", "repeat": 25}
 {"expect": {"status": "Tone → 100% Bright"}}
 {"key": "Right"}
 {"expect": {"no_packets": true, "status": "Tone → 100% Bright"}}

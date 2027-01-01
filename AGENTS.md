@@ -174,11 +174,14 @@ helpers, status wording) and the steps to take before adding anything model-spec
 | `ui.rs` rendering changes | `renders_match_golden` must pass unchanged for a refactor. For an intended change, rerun with `UPDATE_GOLDEN=1` and check the listed screens in `--demo`. `every_screen_fits_the_min_size` fails when a screen no longer fits 80×24 (`MIN_SIZE`), or a focus hint is cut mid-word instead of going through `with_hint()` |
 | Preset save or load changes (`presets.rs`, `apply_binary_preset()`, `load_mv7_preset()`) | `preset_loads_match_golden` loads every preset source on every model, checks its rules (see the test) and compares the SETs with `tests/fixtures/preset-loads.golden`. For an intended change, rerun with `UPDATE_GOLDEN=1` and read the diff |
 | One-shot commands (`cli.rs`) | A unit test in `cli.rs` against the fake device: what is sent, and what is refused with which reason |
-| Argument parsing in `main()` (clap) | No tests. `pty_smoke` in `tests/e2e.rs` only starts the real TUI and quits it |
+| Argument parsing in `main()` (clap) | No new tests. `cli_parses_mute_status_and_preset_slot` stays, as nothing else notices a slot outside 1–4 or a preset combined with a mute being accepted. `pty_smoke` in `tests/e2e.rs` only starts the real TUI and quits it |
 
 Performance is not a concern (~100 ms input-driven tick); benchmark only a bottleneck found.
 
 ## Review
+
+Read `.claude/known-issues.md` first: findings already looked at and left on purpose. Don't
+report them again without new evidence, and add one there when the maintainer leaves it.
 
 The verification gate and CI already cover clippy, fmt, tests, the end-to-end scenarios and
 jscpd; don't report what they catch. `renders_match_golden` proves a `ui.rs` change is
@@ -208,7 +211,7 @@ rather than promoting a lower one.
   can shift every later GET by one packet (481dc76, 2.10.0). Replies route by address; the
   prefix byte routes only FEAT_MIX 0x03 (Playback Mix; evidence in `.claude/rules/protocol.md`).
   `get_state()` fails unless every required GET got a usable reply, so no writable field is
-  left at its default (36 dB gain). It drains queued input first, `send_get_past_strays()`
+  left at its default (36 dB gain). It waits for the input to go quiet first, `send_get_past_strays()`
   skips reports that can't be the GET's answer (a late reply, or one MOTIV caused), and all
   device I/O takes `ShureDevice::exclusive()`, one shurectl at a time (`.claude/rules/protocol.md`).
   Whether every GET is answered at its own address is unconfirmed, so don't add a general
@@ -229,6 +232,12 @@ rather than promoting a lower one.
   pending wheel step first, so a snapshot holds only its own change.
 - **Model checks**: a wildcard `_` over `DeviceModel` sent the MV6 Gen 2 the wrong EQ
   encoding (a800e26, 2.9.0). See Rust Rules.
+- **Held keys**: most terminals send a held key's repeats as presses. An Enter confirms a prompt only
+  when it stands alone (`ENTER_ALONE_AFTER`), and a held arrow's repeats on a level merge behind a
+  slow write (`held_arrow` in `step()`). A new prompt goes through `prompt_open()`. The last
+  key pressed in the picker acts on nothing until it is let go (`LoopState::picker_key`), also when
+  the device opened by itself. Time the loop was busy while input waited isn't a pause
+  (`input_waited()`).
 - **Click targets**: `mouse.rs` regions come from drawn rows. Short terminals squash blocks;
   check heights from 24 (`MIN_SIZE`) up to 50 (bc3bb3f, 2.10.0). Below 80×24 only a notice draws.
 - **Colors** (`.claude/rules/ui.md`): `C_*` constants only, no raw `Color::Rgb` (MV7+ LED

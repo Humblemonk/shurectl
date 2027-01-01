@@ -46,8 +46,9 @@ pub struct PresetSlot {
     pub mode: SerInputMode,
     /// Monitor Mix, as `DeviceState::monitor_mix`: one mic ↔ playback balance,
     /// or the Mic Level on models with `has_playback_mix()`.
-    #[serde(default)]
-    pub monitor_mix: u8,
+    /// `None` in a hand-edited preset without it, which keeps the device's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor_mix: Option<u8>,
     /// Which of those `monitor_mix` is: `Some(true)` when saved on a model with
     /// `has_playback_mix()`. Loading skips a Monitor Mix of the other kind, since
     /// a balance of 0 (all mic) would mute the mic as a Mic Level. `None` in
@@ -171,9 +172,14 @@ impl PresetSlot {
             name: name.into(),
             gain_db: f32::from(state.gain_tenths) / 10.0,
             mode: SerInputMode::from(state.mode),
-            monitor_mix: state.monitor_mix,
+            monitor_mix: Some(state.monitor_mix),
             monitor_mix_is_mic_level: Some(model.has_playback_mix()),
-            playback_mix: state.playback_mix,
+            // A preset loaded from another model may have left one in `state`.
+            playback_mix: if model.has_playback_mix() {
+                state.playback_mix
+            } else {
+                0
+            },
             hpf: model.has_hpf().then_some(SerHpfFrequency::from(state.hpf)),
             phantom_power: model.has_phantom_power().then_some(state.phantom_power),
             mv6_gain_locked: model.has_gain_lock().then_some(state.mv6_gain_locked),
@@ -206,7 +212,9 @@ impl PresetSlot {
                 slot.tone_advanced = Some(state.tone_advanced);
             }
             DeviceModel::Mv7 => {
-                slot.save_auto_position_and_tone(state);
+                if state.mode == InputMode::Auto || state.auto_level_known {
+                    slot.save_auto_position_and_tone(state);
+                }
                 slot.save_limiter_and_compressor(state);
                 slot.eq_preset = Some(SerEqPreset::from(state.eq_preset));
                 slot.led_live_meter = Some(state.led_live_meter);
@@ -224,7 +232,8 @@ impl PresetSlot {
                 slot.led_brightness = Some(SerLedBrightness::from(state.led_brightness));
                 slot.led_live_theme = Some(SerLedLiveTheme::from(state.led_live_theme));
                 slot.led_solid_theme = Some(SerLedSolidTheme::from(state.led_solid_theme));
-                slot.led_pulsing_theme = Some(SerLedPulsingTheme::from(state.led_pulsing_theme));
+                // Never read back, so saved only once chosen in shurectl.
+                slot.led_pulsing_theme = state.led_pulsing_theme.map(SerLedPulsingTheme::from);
                 slot.led_solid_rgb = Some(state.led_solid_rgb);
                 slot.led_pulsing_rgb = Some(state.led_pulsing_rgb);
                 slot.led_live_edge_rgb = Some(state.led_live_edge_rgb);
@@ -262,7 +271,10 @@ impl PresetSlot {
     pub fn apply_to_device_state(&self, state: &mut DeviceState) {
         state.gain_tenths = gain_db_to_tenths(self.gain_db);
         state.mode = InputMode::from(self.mode);
-        state.monitor_mix = self.monitor_mix.min(100);
+        load_saved(
+            &mut state.monitor_mix,
+            self.monitor_mix.map(|mix| mix.min(100)),
+        );
         // 0 is what every preset holds that wasn't saved on a model reading
         // Playback Mix (and MV6 presets from before it did), so it means "not
         // saved": keep the current level rather than silence headphone playback.
@@ -335,10 +347,10 @@ impl PresetSlot {
             &mut state.led_solid_theme,
             self.led_solid_theme.map(LedSolidTheme::from),
         );
-        load_saved(
-            &mut state.led_pulsing_theme,
-            self.led_pulsing_theme.map(LedPulsingTheme::from),
-        );
+        // Known once the load writes it, though the device never reports it.
+        if let Some(theme) = self.led_pulsing_theme {
+            state.led_pulsing_theme = Some(theme.into());
+        }
         load_saved(&mut state.led_solid_rgb, self.led_solid_rgb);
         load_saved(&mut state.led_pulsing_rgb, self.led_pulsing_rgb);
         load_saved(&mut state.led_live_edge_rgb, self.led_live_edge_rgb);
@@ -388,8 +400,12 @@ impl PresetSlot {
         apply_preset_to_state(self, &mut fitted, model);
 
         let auto = fitted.mode == InputMode::Auto;
-        let mode = Some(if auto { "Auto" } else { "Manual" }.to_string());
-        let gain = Some(format_gain(fitted.gain_tenths));
+        // The gain says it is Manual; Auto doesn't use it.
+        let level = Some(if auto {
+            "Auto".to_string()
+        } else {
+            format_gain(fitted.gain_tenths)
+        });
         let phantom = Self::on_off("48V", self.phantom_power);
         let denoiser = Self::on_off("Denoiser", self.denoiser_enabled);
         let popper = Self::on_off("Popper", self.popper_stopper_enabled);
@@ -397,9 +413,8 @@ impl PresetSlot {
         let parts = match model {
             DeviceModel::Mv6Gen2 => {
                 // Auto shows the Auto Level settings in place of the unused gain.
-                let level = if auto {
+                let target = if auto {
                     vec![
-                        mode,
                         self.auto_gain.map(|target| {
                             format!("Target {}", AutoGain::from(target).target_level_label())
                         }),
@@ -407,7 +422,7 @@ impl PresetSlot {
                             .map(|fast| if fast { "Fast" } else { "Slow" }.to_string()),
                     ]
                 } else {
-                    vec![gain]
+                    Vec::new()
                 };
                 let denoiser = match (self.denoiser_enabled, self.denoiser_level) {
                     (Some(true), Some(_)) => Some(format!("Denoiser {}%", fitted.denoiser_level)),
@@ -417,24 +432,22 @@ impl PresetSlot {
                     Some(true) => Some("Tone: 5-band EQ".to_string()),
                     Some(false) | None => tone_part,
                 };
-                [level, vec![denoiser, popper, self.hpf_part(), tone]].concat()
+                [
+                    vec![level],
+                    target,
+                    vec![denoiser, popper, self.hpf_part(), tone],
+                ]
+                .concat()
             }
-            DeviceModel::Mv6 => vec![
-                if auto { mode } else { gain },
-                denoiser,
-                popper,
-                self.hpf_part(),
-                tone_part,
-            ],
+            DeviceModel::Mv6 => vec![level, denoiser, popper, self.hpf_part(), tone_part],
             DeviceModel::Mv7 if auto => vec![
-                mode,
+                level,
                 self.auto_position
                     .map(|pos| MicPosition::from(pos).to_string()),
                 self.auto_tone.map(|tone| AutoTone::from(tone).to_string()),
             ],
             DeviceModel::Mv7 => vec![
-                mode,
-                gain,
+                level,
                 self.compressor_part(),
                 self.eq_preset
                     .map(|eq| format!("EQ: {}", EqPreset::from(eq))),
@@ -452,21 +465,13 @@ impl PresetSlot {
                         (false, _, _) => "Reverb: off".to_string(),
                     }
                 });
-                vec![
-                    if auto { mode } else { gain },
-                    denoiser,
-                    popper,
-                    self.hpf_part(),
-                    tone_part,
-                    reverb,
-                ]
+                vec![level, denoiser, popper, self.hpf_part(), tone_part, reverb]
             }
             DeviceModel::Mvx2uGen2 if auto => {
-                vec![mode, phantom, denoiser, popper, tone_part]
+                vec![level, phantom, denoiser, popper, self.hpf_part(), tone_part]
             }
             DeviceModel::Mvx2uGen2 => vec![
-                mode,
-                gain,
+                level,
                 Self::on_off("Limiter", self.limiter_enabled),
                 self.compressor_part(),
                 phantom,
@@ -475,16 +480,15 @@ impl PresetSlot {
                 self.hpf_part(),
             ],
             DeviceModel::Mvx2u if auto => vec![
-                mode,
-                self.auto_tone.map(|tone| AutoTone::from(tone).to_string()),
-                self.auto_gain.map(|gain| AutoGain::from(gain).to_string()),
+                level,
                 self.auto_position
                     .map(|pos| MicPosition::from(pos).to_string()),
+                self.auto_tone.map(|tone| AutoTone::from(tone).to_string()),
+                self.auto_gain.map(|gain| AutoGain::from(gain).to_string()),
                 phantom,
             ],
             DeviceModel::Mvx2u => vec![
-                mode,
-                gain,
+                level,
                 Self::on_off("EQ", self.eq_enabled),
                 self.compressor_part(),
                 phantom,
@@ -498,6 +502,16 @@ impl PresetSlot {
 // ── Loading ───────────────────────────────────────────────────────────────────
 
 impl PresetSlot {
+    /// The Playback Level to load, 0 for none. One in a preset from a model
+    /// without it came from a third model's preset (saved up to 2.21.2).
+    pub fn saved_playback_mix(&self) -> u8 {
+        if self.monitor_mix_is_mic_level == Some(false) {
+            0
+        } else {
+            self.playback_mix
+        }
+    }
+
     /// This preset as a load applies it. An unread Playback Level (the MV6's,
     /// `App::playback_unread()`) stays unread: a preset's 0 means "not saved",
     /// so neither the screen nor the device gets it. A copy, so the stored
@@ -507,11 +521,44 @@ impl PresetSlot {
             playback_mix: if playback_unread {
                 0
             } else {
-                self.playback_mix
+                self.saved_playback_mix()
             },
             ..self.clone()
         }
     }
+}
+
+/// Whether a setting a preset saves differs between two states, as far as both
+/// were read: a load that left the shown state holding another model's settings,
+/// or a setting that couldn't be read before, is no difference on the device.
+/// `playback_read` is false when either Playback Level is a default
+/// (`App::playback_unread()`).
+pub fn settings_differ(
+    before: &DeviceState,
+    now: &DeviceState,
+    playback_read: bool,
+    model: DeviceModel,
+) -> bool {
+    fn skip_unread<T>(before: &mut Option<T>, now: &mut Option<T>) {
+        if before.is_none() || now.is_none() {
+            (*before, *now) = (None, None);
+        }
+    }
+    let [mut before, mut now] = [before, now].map(|state| {
+        let mut slot = PresetSlot::from_device_state("", state, model);
+        slot.monitor_mix = Some(model.monitor_mix_as_stored(state.monitor_mix));
+        // The device never reports it.
+        slot.led_pulsing_theme = None;
+        if !playback_read {
+            slot.playback_mix = 0;
+        }
+        slot
+    });
+    skip_unread(&mut before.limiter_enabled, &mut now.limiter_enabled);
+    skip_unread(&mut before.mute_btn_disabled, &mut now.mute_btn_disabled);
+    skip_unread(&mut before.auto_position, &mut now.auto_position);
+    skip_unread(&mut before.auto_tone, &mut now.auto_tone);
+    before != now
 }
 
 /// Apply `slot` to `state`, fitted to `model`. Returns whether the preset's
@@ -522,15 +569,34 @@ pub fn apply_preset_to_state(
     model: DeviceModel,
 ) -> bool {
     let monitor_mix_before = state.monitor_mix;
+    let auto_level_before = (state.auto_position, state.auto_tone);
     slot.apply_to_device_state(state);
+    // In Manual the MV7 has no Mic Position or Tone to write
+    // (`load_mv7_preset()`), so the ones last shown stay for the next switch
+    // to Auto Level.
+    let auto_level_unused = match model {
+        DeviceModel::Mv7 => state.mode == InputMode::Manual,
+        DeviceModel::Mvx2u
+        | DeviceModel::Mvx2uGen2
+        | DeviceModel::Mv6
+        | DeviceModel::Mv6Gen2
+        | DeviceModel::Mv7Plus => false,
+    };
+    if auto_level_unused {
+        (state.auto_position, state.auto_tone) = auto_level_before;
+    }
     // A balance and a Mic Level share the field but not the meaning: keep the
     // device's own Monitor Mix rather than translate one into the other.
-    let monitor_mix_applies = !slot
-        .monitor_mix_is_mic_level
-        .is_some_and(|mic_level| mic_level != model.has_playback_mix());
-    if !monitor_mix_applies {
-        state.monitor_mix = monitor_mix_before;
-    }
+    let monitor_mix_applies = slot.monitor_mix.is_some()
+        && !slot
+            .monitor_mix_is_mic_level
+            .is_some_and(|mic_level| mic_level != model.has_playback_mix());
+    state.monitor_mix = if monitor_mix_applies {
+        // What the device keeps: the MV7's 1% and 2% are 0%.
+        model.monitor_mix_as_stored(state.monitor_mix)
+    } else {
+        monitor_mix_before
+    };
     // Show the gain and EQ the device will actually get: presets are
     // shared across models, so one saved elsewhere may be out of
     // range or off this model's step grid.
@@ -549,19 +615,29 @@ pub fn apply_preset_to_state(
 
 // ── File I/O ──────────────────────────────────────────────────────────────────
 
-/// Returns `shurectl/` under the platform config directory, creating it if absent.
+/// The platform config directory.
+#[cfg(not(test))]
 fn config_dir() -> Result<PathBuf> {
-    let base = dirs_next::config_dir()
+    dirs_next::config_dir()
         .or_else(|| {
             std::env::var("HOME")
                 .ok()
                 .map(|h| PathBuf::from(h).join(".config"))
         })
-        .context("Cannot determine config directory; set $HOME")?;
-    let dir = base.join("shurectl");
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("Failed to create config directory: {}", dir.display()))?;
-    Ok(dir)
+        .context("Cannot determine config directory; set $HOME")
+}
+
+/// Returns `shurectl/presets/` under `config`, creating what is missing of it.
+/// Whatever fails on the way is the folder's problem, not a file's.
+fn presets_dir_in(config: Result<PathBuf>) -> Result<PathBuf> {
+    let create = |config: PathBuf| {
+        let dir = config.join("shurectl").join("presets");
+        std::fs::create_dir_all(&dir).map_err(|e| file_error(&e, &dir))?;
+        Ok(dir)
+    };
+    config
+        .and_then(create)
+        .map_err(|e| FolderError(e.to_string()).into())
 }
 
 #[cfg(any(test, feature = "qa"))]
@@ -578,16 +654,69 @@ pub fn set_dir_override(dir: Option<PathBuf>) {
     DIR_OVERRIDE.with(|cell| *cell.borrow_mut() = dir);
 }
 
-/// Returns the `presets/` directory inside `config_dir()`, creating it if absent.
+/// Returns the folder that holds the preset files, creating it if absent.
 fn presets_dir() -> Result<PathBuf> {
     #[cfg(any(test, feature = "qa"))]
     if let Some(dir) = DIR_OVERRIDE.with(|cell| cell.borrow().clone()) {
         return Ok(dir);
     }
-    let dir = config_dir()?.join("presets");
-    std::fs::create_dir_all(&dir)
-        .with_context(|| format!("Failed to create preset directory: {}", dir.display()))?;
-    Ok(dir)
+    // Unit tests never read or write the user's own presets.
+    #[cfg(test)]
+    anyhow::bail!("this test needs presets::set_dir_override()");
+    #[cfg(not(test))]
+    presets_dir_in(config_dir())
+}
+
+/// The preset folder can't be made or opened, so nothing says whether a slot
+/// holds a preset, and none can be saved.
+#[derive(Debug)]
+struct FolderError(String);
+
+impl std::fmt::Display for FolderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FolderError {}
+
+/// Why a slot shows no preset though it may hold one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PresetProblem {
+    /// Its file can't be read: `s` won't save over it, and `d` deletes it.
+    File(String),
+    /// The preset folder can't be used, so there is no file to delete.
+    Folder(String),
+}
+
+impl PresetProblem {
+    /// From a [`load_preset()`] error.
+    pub fn of(e: &anyhow::Error) -> Self {
+        match e.downcast_ref::<FolderError>() {
+            Some(FolderError(cause)) => Self::Folder(cause.clone()),
+            None => Self::File(e.to_string()),
+        }
+    }
+
+    pub fn is_file(&self) -> bool {
+        match self {
+            Self::File(_) => true,
+            Self::Folder(_) => false,
+        }
+    }
+
+    /// The cause, with the path last.
+    pub fn cause(&self) -> &str {
+        match self {
+            Self::File(cause) | Self::Folder(cause) => cause,
+        }
+    }
+}
+
+/// Why a preset file or its folder couldn't be used: the cause first and the
+/// path last, as the status bar cuts off the end.
+fn file_error(e: &std::io::Error, path: &std::path::Path) -> anyhow::Error {
+    anyhow::anyhow!("{e} ({})", path.display())
 }
 
 /// Returns the path for slot `index` (0-based). File is named `preset_1.toml`–`preset_4.toml`.
@@ -602,13 +731,33 @@ pub fn load_preset(index: usize) -> Result<Option<PresetSlot>> {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
-            return Err(e)
-                .with_context(|| format!("Failed to read preset file: {}", path.display()));
+            // Asking about a file needs no permission on the file, only on its
+            // folder: refused too, the folder is what can't be opened.
+            let refused = std::io::ErrorKind::PermissionDenied;
+            let folder = path.parent().filter(|_| {
+                e.kind() == refused && std::fs::metadata(&path).is_err_and(|e| e.kind() == refused)
+            });
+            return Err(match folder {
+                Some(folder) => FolderError(file_error(&e, folder).to_string()).into(),
+                None => file_error(&e, &path),
+            });
         }
     };
-    let slot: PresetSlot = toml::from_str(&text)
-        .with_context(|| format!("Failed to parse preset file: {}", path.display()))?;
-    Ok(Some(slot))
+    match toml::from_str(&text) {
+        Ok(slot) => Ok(Some(slot)),
+        Err(e) => {
+            let problem = e.message().replace('\n', ", ");
+            // A setting missing from the file has the span 0..0: no line to name.
+            let line = match e.span().filter(|span| span.end > 0) {
+                Some(span) => {
+                    let before = text.bytes().take(span.start);
+                    format!("line {}: ", 1 + before.filter(|&b| b == b'\n').count())
+                }
+                None => String::new(),
+            };
+            anyhow::bail!("{line}{problem} ({})", path.display())
+        }
+    }
 }
 
 /// Save a preset to slot `index`, overwriting any existing file.
@@ -618,12 +767,16 @@ pub fn load_preset(index: usize) -> Result<Option<PresetSlot>> {
 pub fn save_preset(index: usize, slot: &PresetSlot) -> Result<()> {
     let path = preset_path(index)?;
     let text = toml::to_string_pretty(slot).context("Failed to serialise preset")?;
-    let tmp = path.with_extension("tmp");
+    // One temp file per process, so two shurectl saving a slot at once can't
+    // rename each other's away.
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     std::fs::write(&tmp, &text)
-        .with_context(|| format!("Failed to write preset file: {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path)
-        .with_context(|| format!("Failed to rename preset file: {}", path.display()))?;
-    Ok(())
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| {
+            // Its name is this run's own, so no later save would reuse it.
+            let _ = std::fs::remove_file(&tmp);
+            file_error(&e, &path)
+        })
 }
 
 /// Delete the preset file for slot `index`. No-op if the slot is already empty.
@@ -632,27 +785,42 @@ pub fn delete_preset(index: usize) -> Result<()> {
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => {
-            Err(e).with_context(|| format!("Failed to delete preset file: {}", path.display()))
-        }
+        Err(e) => Err(file_error(&e, &path)),
     }
 }
 
 /// Load all 4 preset slots. Missing files produce `None` entries. A file
-/// that can't be read is `None` too, and `true` in the second array, so the
-/// TUI says so and never saves over it unasked; its error goes to stderr,
+/// that can't be read is `None` too, with the reason in the second array, so
+/// the TUI says so and never saves over it unasked; its error goes to stderr,
 /// shown once the TUI quits.
-pub fn load_all_presets() -> ([Option<PresetSlot>; PRESET_COUNT], [bool; PRESET_COUNT]) {
-    let mut unreadable = [false; PRESET_COUNT];
-    let slots = std::array::from_fn(|i| match load_preset(i) {
-        Ok(slot) => slot,
-        Err(e) => {
-            eprintln!("Warning: failed to load preset slot {}: {e}", i + 1);
-            unreadable[i] = true;
-            None
+pub fn load_all_presets() -> (
+    [Option<PresetSlot>; PRESET_COUNT],
+    [Option<PresetProblem>; PRESET_COUNT],
+) {
+    let read = read_presets();
+    let problems = read
+        .each_ref()
+        .map(|slot| slot.as_ref().err().map(PresetProblem::of));
+    for (i, problem) in problems.iter().enumerate() {
+        match problem {
+            Some(PresetProblem::File(cause)) => {
+                eprintln!("Warning: failed to load preset slot {}: {cause}", i + 1);
+            }
+            // The same for every slot.
+            Some(PresetProblem::Folder(cause)) => {
+                eprintln!("Warning: the preset folder can't be used: {cause}");
+                break;
+            }
+            None => {}
         }
-    });
-    (slots, unreadable)
+    }
+    (read.map(|slot| slot.ok().flatten()), problems)
+}
+
+/// Every slot's file as [`load_preset()`] reads it, printing nothing, so the
+/// TUI can call it while it runs.
+pub fn read_presets() -> [Result<Option<PresetSlot>>; PRESET_COUNT] {
+    std::array::from_fn(load_preset)
 }
 
 // ── Serialisable mirror types ─────────────────────────────────────────────────
@@ -1140,6 +1308,173 @@ mod tests {
         toml::from_str(&toml_str).expect("deserialise")
     }
 
+    /// A Playback Level left in the state by another model's preset isn't
+    /// saved on a model without one, and one saved by 2.21.2 isn't loaded.
+    #[test]
+    fn a_model_without_a_playback_level_neither_saves_nor_passes_one_on() {
+        let state = DeviceState {
+            playback_mix: 35,
+            ..DeviceState::default()
+        };
+        for (model, saved) in [
+            (DeviceModel::Mvx2u, 0),
+            (DeviceModel::Mvx2uGen2, 35),
+            (DeviceModel::Mv6, 35),
+            (DeviceModel::Mv6Gen2, 35),
+            (DeviceModel::Mv7, 0),
+            (DeviceModel::Mv7Plus, 35),
+        ] {
+            let mut slot = PresetSlot::from_device_state("", &state, model);
+            assert_eq!(slot.playback_mix, saved, "{model:?}");
+            slot.playback_mix = 35;
+            assert_eq!(slot.for_load(false).playback_mix, saved, "{model:?}");
+        }
+    }
+
+    /// The MV7 reports Mic Position and Tone only in Auto Level: after a start
+    /// in Manual the state holds defaults, which must not be saved (or printed
+    /// by `--json`) as the mic's. The MVX2U Gen 1 always reports its own.
+    #[test]
+    fn an_mv7_saves_mic_position_and_tone_only_once_known() {
+        let saved = |model, mode, auto_level_known| {
+            let state = DeviceState {
+                mode,
+                auto_level_known,
+                ..DeviceState::default()
+            };
+            let slot = PresetSlot::from_device_state("", &state, model);
+            assert_eq!(slot.auto_position.is_some(), slot.auto_tone.is_some());
+            slot.auto_position.is_some()
+        };
+        assert!(!saved(DeviceModel::Mv7, InputMode::Manual, false));
+        assert!(saved(DeviceModel::Mv7, InputMode::Manual, true));
+        assert!(saved(DeviceModel::Mv7, InputMode::Auto, false));
+        assert!(saved(DeviceModel::Mvx2u, InputMode::Manual, false));
+    }
+
+    /// The load box and the card show what the MV7 will hold: it stores 1%
+    /// and 2% as 0%.
+    #[test]
+    fn a_loaded_monitor_mix_is_the_one_the_device_stores() {
+        let saved = DeviceState {
+            monitor_mix: 2,
+            ..DeviceState::default()
+        };
+        for (model, stored) in [(DeviceModel::Mv7, 0), (DeviceModel::Mvx2u, 2)] {
+            let slot = PresetSlot::from_device_state("", &saved, model);
+            let mut state = DeviceState::default();
+            assert!(apply_preset_to_state(&slot, &mut state, model));
+            assert_eq!(state.monitor_mix, stored, "{model:?}");
+        }
+    }
+
+    /// The preset folder and every folder above it count as the folder: whatever
+    /// keeps one from being made leaves no file to delete.
+    #[test]
+    fn a_preset_folder_that_cant_be_made_is_the_folders_problem() {
+        let root = std::env::temp_dir().join(format!("shurectl-folder-{}", std::process::id()));
+        let in_the_way = |path: &std::path::Path| {
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+            std::fs::write(path, "").expect("file");
+            presets_dir_in(Ok(root.clone())).expect_err("a file is in the way")
+        };
+        for error in [
+            in_the_way(&root.join("shurectl")),
+            in_the_way(&root.join("shurectl").join("presets")),
+            presets_dir_in(Err(anyhow::anyhow!("no config directory"))).expect_err("none"),
+        ] {
+            assert!(!PresetProblem::of(&error).is_file(), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = presets_dir_in(Ok(root.clone())).expect("made");
+        assert!(dir.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What was never read, or is stored another way, is no difference a load
+    /// made; the same settings read both times are.
+    #[test]
+    fn only_settings_read_both_times_can_differ() {
+        let differ = |before: &DeviceState, now: &DeviceState, model| {
+            settings_differ(before, now, true, model)
+        };
+        let base = DeviceState {
+            mode: InputMode::Auto,
+            limiter_enabled: Some(false),
+            mute_btn_disabled: Some(false),
+            auto_level_known: true,
+            ..DeviceState::default()
+        };
+        let with = |change: fn(&mut DeviceState)| {
+            let mut state = base.clone();
+            change(&mut state);
+            state
+        };
+        let (mv7, mv7_plus) = (DeviceModel::Mv7, DeviceModel::Mv7Plus);
+        let on = with(|state| state.limiter_enabled = Some(true));
+        assert!(differ(&base, &on, mv7));
+        assert!(!differ(
+            &with(|state| state.limiter_enabled = None),
+            &on,
+            mv7
+        ));
+        let ignored = with(|state| state.mute_btn_disabled = Some(true));
+        assert!(differ(&base, &ignored, mv7_plus));
+        assert!(!differ(
+            &with(|state| state.mute_btn_disabled = None),
+            &ignored,
+            mv7_plus
+        ));
+        let far = with(|state| state.auto_position = MicPosition::Far);
+        assert!(differ(&base, &far, mv7));
+        let unknown = with(|state| {
+            state.mode = InputMode::Manual;
+            state.auto_level_known = false;
+        });
+        let manual_far = DeviceState {
+            mode: InputMode::Manual,
+            ..far
+        };
+        assert!(!differ(&unknown, &manual_far, mv7));
+        let themed =
+            with(|state| state.led_pulsing_theme = Some(crate::protocol::LedPulsingTheme::Custom));
+        assert!(!differ(&base, &themed, mv7_plus));
+        let quiet = with(|state| state.monitor_mix = 2);
+        let silent = with(|state| state.monitor_mix = 0);
+        assert!(!differ(&quiet, &silent, mv7));
+        assert!(differ(&quiet, &silent, DeviceModel::Mvx2u));
+        let louder = with(|state| state.playback_mix = 30);
+        assert!(differ(&base, &louder, mv7_plus));
+        assert!(!settings_differ(&base, &louder, false, mv7_plus));
+    }
+
+    /// A hand-edited preset without `monitor_mix` keeps the device's level
+    /// and has it left out of the load, on every model.
+    #[test]
+    fn a_missing_monitor_mix_keeps_the_devices() {
+        let slot: PresetSlot =
+            toml::from_str("name = \"Voice\"\ngain_db = 20.0\nmode = \"manual\"\n").expect("parse");
+        for model in [
+            DeviceModel::Mvx2u,
+            DeviceModel::Mvx2uGen2,
+            DeviceModel::Mv6,
+            DeviceModel::Mv6Gen2,
+            DeviceModel::Mv7,
+            DeviceModel::Mv7Plus,
+        ] {
+            let mut state = DeviceState {
+                monitor_mix: 70,
+                ..DeviceState::default()
+            };
+            assert!(
+                !apply_preset_to_state(&slot, &mut state, model),
+                "{model:?}"
+            );
+            assert_eq!(state.monitor_mix, 70, "{model:?}");
+        }
+    }
+
     #[test]
     fn monitor_mix_kind_is_recorded_and_absent_in_older_files() {
         let state = DeviceState::default();
@@ -1247,103 +1582,119 @@ mod tests {
         }
     }
 
+    /// Saved, read back from TOML and loaded: every setting the model has comes
+    /// back, and nothing else changes.
     #[test]
-    fn preset_slot_roundtrip_toml() {
-        let state = example_state();
-        let slot = PresetSlot::from_device_state("My Preset", &state, DeviceModel::Mvx2u);
-
-        let decoded = toml_roundtrip(&slot);
-
-        assert_eq!(slot, decoded);
-        assert_eq!(decoded.name, "My Preset");
-        assert_eq!(decoded.gain_db, 36.0);
-        let bands = decoded.eq_bands.expect("the Gen 1 saves its EQ bands");
-        assert_eq!(bands[0].gain_db, 40); // +4.0 dB in tenths
-        assert_eq!(bands[4].gain_db, -80); // -8.0 dB in tenths
-        // The Gen 1 has no Denoiser, Popper Stopper or Tone, so it doesn't save them.
-        assert_eq!(decoded.denoiser_enabled, None);
-        assert_eq!(decoded.popper_stopper_enabled, None);
-        assert_eq!(decoded.tone, None);
+    fn a_preset_brings_back_every_setting_its_model_has() {
+        let untouched = DeviceState::default();
+        for (model, saved, loaded) in [
+            (
+                DeviceModel::Mvx2u,
+                example_state(),
+                DeviceState {
+                    // Live state, not a sound setting: neither saved nor set.
+                    muted: untouched.muted,
+                    // The Gen 1 has none of these.
+                    denoiser_enabled: untouched.denoiser_enabled,
+                    popper_stopper_enabled: untouched.popper_stopper_enabled,
+                    mute_btn_disabled: untouched.mute_btn_disabled,
+                    tone: untouched.tone,
+                    ..example_state()
+                },
+            ),
+            (DeviceModel::Mv6, mv6_example_state(), mv6_example_state()),
+            (DeviceModel::Mv7, mv7_example_state(), mv7_example_state()),
+        ] {
+            let slot = PresetSlot::from_device_state("My Preset", &saved, model);
+            let read = toml_roundtrip(&slot);
+            assert_eq!(read, slot, "{model:?}");
+            assert_eq!(read.name, "My Preset");
+            let mut target = DeviceState {
+                serial_number: String::from("OTHER"),
+                ..DeviceState::default()
+            };
+            read.apply_to_device_state(&mut target);
+            let loaded = DeviceState {
+                serial_number: String::from("OTHER"),
+                ..loaded
+            };
+            assert_eq!(target, loaded, "{model:?}");
+        }
     }
 
+    /// A card lists what its model has and uses in the saved mode.
     #[test]
-    fn apply_to_device_state_restores_all_fields() {
-        let original = example_state();
-        let slot = PresetSlot::from_device_state("Test", &original, DeviceModel::Mvx2u);
-
-        let mut target = DeviceState {
-            serial_number: String::from("OTHER"),
+    fn summary_lists_each_models_settings_for_the_saved_mode() {
+        let manual = DeviceState {
+            gain_tenths: 195,
+            mode: InputMode::Manual,
+            phantom_power: true,
+            limiter_enabled: Some(true),
+            compressor: CompressorPreset::Light,
+            hpf: HpfFrequency::Hz75,
+            eq_enabled: true,
+            eq_preset: EqPreset::HighPassPresenceBoost,
+            denoiser_enabled: true,
+            denoiser_level: 64,
+            popper_stopper_enabled: false,
+            tone: 5,
+            reverb_on_output: true,
+            reverb_type: ReverbType::Hall,
+            reverb_intensity: 35,
             ..DeviceState::default()
         };
-
-        slot.apply_to_device_state(&mut target);
-
-        assert_eq!(target.gain_tenths, 360);
-        assert_eq!(target.mode, InputMode::Manual);
-        assert_eq!(target.auto_position, MicPosition::Far);
-        assert_eq!(target.auto_tone, AutoTone::Bright);
-        assert_eq!(target.auto_gain, AutoGain::Loud);
-        // Mute is live state, not a sound setting: a preset neither saves nor sets it.
-        assert!(!target.muted);
-        assert!(target.phantom_power);
-        assert_eq!(target.monitor_mix, 50);
-        assert_eq!(target.limiter_enabled, Some(true));
-        assert_eq!(target.compressor, CompressorPreset::Medium);
-        assert_eq!(target.hpf, HpfFrequency::Hz75);
-        assert!(target.eq_enabled);
-        assert_eq!(target.eq_bands[0].gain_db, 40); // +4.0 dB in tenths
-        // The Gen 1 has none of these, so its preset leaves them as they were.
-        let untouched = DeviceState::default();
-        assert_eq!(target.denoiser_enabled, untouched.denoiser_enabled);
-        assert_eq!(
-            target.popper_stopper_enabled,
-            untouched.popper_stopper_enabled
-        );
-        assert_eq!(target.mute_btn_disabled, untouched.mute_btn_disabled);
-        assert_eq!(target.tone, untouched.tone);
-        // Identity fields must be untouched.
-        assert_eq!(target.serial_number, "OTHER");
-    }
-
-    #[test]
-    fn summary_manual_mode_contains_gain_eq_dynamics_phantom_hpf() {
-        let mut state = example_state();
-        state.mode = InputMode::Manual;
-        state.gain_tenths = 360;
-        state.phantom_power = true;
-        state.hpf = HpfFrequency::Hz75;
-        let slot = PresetSlot::from_device_state("S", &state, DeviceModel::Mvx2u);
-        let s = slot.summary(DeviceModel::Mvx2u);
-        assert!(s.contains("Manual"), "summary: {s}");
-        assert!(s.contains("36 dB"), "summary: {s}");
-        assert!(s.contains("EQ"), "summary: {s}");
-        assert!(s.contains("Comp:"), "summary: {s}");
-        assert!(s.contains("48V on"), "summary: {s}");
-        assert!(s.contains("HPF 75 Hz"), "summary: {s}");
-    }
-
-    #[test]
-    fn summary_auto_mode_contains_tone_gain_position_phantom_no_eq_dynamics() {
-        let mut state = example_state();
-        state.mode = InputMode::Auto;
-        state.auto_tone = AutoTone::Natural;
-        state.auto_gain = AutoGain::Normal;
-        state.auto_position = MicPosition::Near;
-        state.phantom_power = false;
-        let slot = PresetSlot::from_device_state("S", &state, DeviceModel::Mvx2u);
-        let s = slot.summary(DeviceModel::Mvx2u);
-        assert!(s.contains("Auto"), "summary: {s}");
-        assert!(s.contains("Natural"), "summary: {s}");
-        assert!(s.contains("Normal"), "summary: {s}");
-        assert!(s.contains("Near"), "summary: {s}");
-        assert!(s.contains("48V off"), "summary: {s}");
-        // EQ and Dynamics are not shown in Auto mode
-        assert!(!s.contains("EQ"), "Auto summary must not mention EQ: {s}");
-        assert!(
-            !s.contains("Comp"),
-            "Auto summary must not mention Comp: {s}"
-        );
-        assert!(!s.contains("HPF"), "Auto summary must not mention HPF: {s}");
+        let auto = DeviceState {
+            mode: InputMode::Auto,
+            auto_position: MicPosition::Far,
+            auto_tone: AutoTone::Dark,
+            auto_gain: AutoGain::Quiet,
+            phantom_power: false,
+            denoiser_enabled: false,
+            popper_stopper_enabled: true,
+            tone: -3,
+            reverb_on_output: false,
+            ..manual.clone()
+        };
+        for (model, in_manual, in_auto) in [
+            (
+                DeviceModel::Mvx2u,
+                "19 dB · EQ on · Comp: Light · 48V on · HPF 75 Hz",
+                "Auto · Far · Dark · Quiet · 48V off",
+            ),
+            (
+                DeviceModel::Mvx2uGen2,
+                "19 dB · Limiter on · Comp: Light · 48V on · Denoiser on · Popper off · HPF 75 Hz",
+                "Auto · 48V off · Denoiser off · Popper on · HPF 75 Hz · Tone: 30% Dark",
+            ),
+            (
+                DeviceModel::Mv6,
+                "19 dB · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright",
+                "Auto · Denoiser off · Popper on · HPF 75 Hz · Tone: 30% Dark",
+            ),
+            (
+                DeviceModel::Mv6Gen2,
+                "19 dB · Denoiser 64% · Popper off · HPF 75 Hz · Tone: 50% Bright",
+                "Auto · Target Low · Slow · Denoiser off · Popper on · HPF 75 Hz · Tone: 30% Dark",
+            ),
+            (
+                DeviceModel::Mv7,
+                "19.5 dB · Comp: Light · EQ: High Pass + Presence Boost",
+                "Auto · Far · Dark",
+            ),
+            (
+                DeviceModel::Mv7Plus,
+                "19 dB · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright · Reverb: Hall 35%",
+                "Auto · Denoiser off · Popper on · HPF 75 Hz · Tone: 30% Dark · Reverb: off",
+            ),
+        ] {
+            let summary = |state| PresetSlot::from_device_state("S", state, model).summary(model);
+            assert_eq!(summary(&manual), in_manual, "{model:?} Manual");
+            assert_eq!(summary(&auto), in_auto, "{model:?} Auto");
+        }
+        let flat = DeviceState { tone: 0, ..manual };
+        let slot = PresetSlot::from_device_state("S", &flat, DeviceModel::Mv6);
+        let summary = slot.summary(DeviceModel::Mv6);
+        assert!(summary.ends_with("Tone: Natural"), "{summary}");
     }
 
     fn mv6_example_state() -> DeviceState {
@@ -1357,165 +1708,6 @@ mod tests {
             tone: 5,
             serial_number: String::from("MV6TEST"),
             ..DeviceState::default()
-        }
-    }
-
-    #[test]
-    fn mv6_preset_roundtrip_toml() {
-        let state = mv6_example_state();
-        let slot = PresetSlot::from_device_state("MV6 Preset", &state, DeviceModel::Mv6);
-
-        let decoded = toml_roundtrip(&slot);
-
-        assert_eq!(slot, decoded);
-        assert_eq!(decoded.name, "MV6 Preset");
-        assert_eq!(decoded.gain_db, 24.0);
-        assert_eq!(decoded.denoiser_enabled, Some(true));
-        assert_eq!(decoded.popper_stopper_enabled, Some(true));
-        assert_eq!(decoded.mute_btn_disabled, Some(true));
-        assert_eq!(decoded.tone, Some(5));
-        assert_eq!(decoded.hpf, Some(SerHpfFrequency::Hz75));
-        assert_eq!(
-            decoded.monitor_mix, 62,
-            "monitor_mix must survive TOML roundtrip"
-        );
-    }
-
-    #[test]
-    fn mv6_apply_to_device_state_restores_mv6_fields() {
-        let original = mv6_example_state();
-        let slot = PresetSlot::from_device_state("MV6 Test", &original, DeviceModel::Mv6);
-
-        let mut target = DeviceState {
-            serial_number: String::from("OTHER"),
-            ..DeviceState::default()
-        };
-
-        slot.apply_to_device_state(&mut target);
-
-        assert_eq!(target.gain_tenths, 240);
-        assert!(target.denoiser_enabled);
-        assert!(target.popper_stopper_enabled);
-        assert_eq!(target.mute_btn_disabled, Some(true));
-        assert_eq!(target.tone, 5);
-        assert_eq!(target.hpf, HpfFrequency::Hz75);
-        // Identity fields must be untouched.
-        assert_eq!(target.serial_number, "OTHER");
-    }
-
-    #[test]
-    fn summary_mv6_shows_denoiser_popper_tone_hpf_not_phantom_eq_comp() {
-        let mut state = mv6_example_state();
-        state.denoiser_enabled = true;
-        state.popper_stopper_enabled = false;
-        state.tone = 5; // +50% Bright
-        state.hpf = HpfFrequency::Hz75;
-        let slot = PresetSlot::from_device_state("S", &state, DeviceModel::Mv6);
-        let s = slot.summary(DeviceModel::Mv6);
-        assert!(s.contains("24 dB"), "summary: {s}");
-        assert!(s.contains("Denoiser on"), "summary: {s}");
-        assert!(s.contains("Popper off"), "summary: {s}");
-        assert!(s.contains("HPF 75 Hz"), "summary: {s}");
-        assert!(s.contains("50% Bright"), "summary: {s}");
-        // MVX2U-specific fields must not appear
-        assert!(
-            !s.contains("48V"),
-            "MV6 summary must not mention phantom: {s}"
-        );
-        assert!(!s.contains("EQ"), "MV6 summary must not mention EQ: {s}");
-        assert!(
-            !s.contains("Comp"),
-            "MV6 summary must not mention Comp: {s}"
-        );
-    }
-
-    #[test]
-    fn summary_mv6_auto_shows_auto_instead_of_gain() {
-        let mut state = mv6_example_state();
-        state.mode = InputMode::Auto;
-        state.denoiser_enabled = true;
-        state.popper_stopper_enabled = false;
-        state.tone = 5;
-        state.hpf = HpfFrequency::Hz75;
-        let s =
-            PresetSlot::from_device_state("S", &state, DeviceModel::Mv6).summary(DeviceModel::Mv6);
-        assert_eq!(
-            s,
-            "Auto · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright"
-        );
-    }
-
-    #[test]
-    fn summary_mv7plus_manual_and_auto() {
-        let mut state = DeviceState {
-            gain_tenths: 240,
-            mode: InputMode::Manual,
-            denoiser_enabled: true,
-            popper_stopper_enabled: false,
-            hpf: HpfFrequency::Hz75,
-            tone: 5,
-            reverb_on_output: true,
-            reverb_type: ReverbType::Hall,
-            reverb_intensity: 35,
-            ..DeviceState::default()
-        };
-        let manual = PresetSlot::from_device_state("S", &state, DeviceModel::Mv7Plus)
-            .summary(DeviceModel::Mv7Plus);
-        assert_eq!(
-            manual,
-            "24 dB · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright · Reverb: Hall 35%"
-        );
-
-        state.mode = InputMode::Auto;
-        state.reverb_on_output = false;
-        let auto = PresetSlot::from_device_state("S", &state, DeviceModel::Mv7Plus)
-            .summary(DeviceModel::Mv7Plus);
-        assert_eq!(
-            auto,
-            "Auto · Denoiser on · Popper off · HPF 75 Hz · Tone: 50% Bright · Reverb: off"
-        );
-    }
-
-    #[test]
-    fn summary_auto_shows_auto_without_gain_on_every_model() {
-        let models = [
-            DeviceModel::Mvx2u,
-            DeviceModel::Mvx2uGen2,
-            DeviceModel::Mv6,
-            DeviceModel::Mv6Gen2,
-            DeviceModel::Mv7,
-            DeviceModel::Mv7Plus,
-        ];
-        for model in models {
-            let auto_state = DeviceState {
-                mode: InputMode::Auto,
-                gain_tenths: 240,
-                ..DeviceState::default()
-            };
-            let auto = PresetSlot::from_device_state("A", &auto_state, model).summary(model);
-            assert!(
-                auto.starts_with("Auto"),
-                "{model:?} Auto summary should start with Auto: {auto}"
-            );
-            assert!(
-                !auto.contains("dB"),
-                "{model:?} Auto summary should omit unused Manual gain: {auto}"
-            );
-
-            let manual_state = DeviceState {
-                mode: InputMode::Manual,
-                gain_tenths: 240,
-                ..DeviceState::default()
-            };
-            let manual = PresetSlot::from_device_state("M", &manual_state, model).summary(model);
-            assert!(
-                manual.contains("24 dB"),
-                "{model:?} Manual summary should show gain: {manual}"
-            );
-            assert!(
-                !manual.contains("Auto"),
-                "{model:?} Manual summary should not mention Auto: {manual}"
-            );
         }
     }
 
@@ -1570,63 +1762,6 @@ mod tests {
         zero.denoiser_level = Some(0);
         zero.apply_to_device_state(&mut restored);
         assert_eq!(restored.denoiser_level, 1);
-    }
-
-    #[test]
-    fn summary_mv6_gen2_shows_denoiser_level_and_auto_level_settings() {
-        let mut state = mv6_example_state();
-        state.denoiser_level = 64;
-        let manual = PresetSlot::from_device_state("S", &state, DeviceModel::Mv6Gen2)
-            .summary(DeviceModel::Mv6Gen2);
-        assert_eq!(
-            manual,
-            "24 dB · Denoiser 64% · Popper on · HPF 75 Hz · Tone: 50% Bright"
-        );
-
-        state.mode = InputMode::Auto;
-        state.auto_gain = AutoGain::Quiet;
-        state.denoiser_enabled = false;
-        let auto = PresetSlot::from_device_state("S", &state, DeviceModel::Mv6Gen2)
-            .summary(DeviceModel::Mv6Gen2);
-        assert!(
-            auto.starts_with("Auto · Target Low · Slow · Denoiser off"),
-            "{auto}"
-        );
-    }
-
-    #[test]
-    fn summary_mv6_tone_natural_and_dark() {
-        let mut state = mv6_example_state();
-        state.tone = 0;
-        let slot = PresetSlot::from_device_state("S", &state, DeviceModel::Mv6);
-        assert!(
-            slot.summary(DeviceModel::Mv6).contains("Natural"),
-            "zero tone should be Natural"
-        );
-
-        let mut state2 = mv6_example_state();
-        state2.tone = -3; // -30% Dark
-        let slot2 = PresetSlot::from_device_state("S", &state2, DeviceModel::Mv6);
-        assert!(
-            slot2.summary(DeviceModel::Mv6).contains("30% Dark"),
-            "negative tone should be Dark"
-        );
-    }
-
-    #[test]
-    fn fractional_gain_roundtrips_through_toml() {
-        // The MV7's 1.5 dB grid produces gains like 19.5 dB.
-        let state = DeviceState {
-            gain_tenths: 195,
-            ..DeviceState::default()
-        };
-        let slot = PresetSlot::from_device_state("MV7", &state, DeviceModel::Mv7);
-        let decoded = toml_roundtrip(&slot);
-        assert_eq!(decoded.gain_db, 19.5);
-
-        let mut target = DeviceState::default();
-        decoded.apply_to_device_state(&mut target);
-        assert_eq!(target.gain_tenths, 195);
     }
 
     #[test]
@@ -1687,46 +1822,6 @@ mod tests {
     }
 
     #[test]
-    fn mv7_preset_roundtrips_mv7_fields() {
-        let original = mv7_example_state();
-        let slot = PresetSlot::from_device_state("MV7", &original, DeviceModel::Mv7);
-        let loaded = toml_roundtrip(&slot);
-        assert_eq!(slot, loaded);
-
-        let mut target = DeviceState::default();
-        loaded.apply_to_device_state(&mut target);
-        assert_eq!(target.gain_tenths, 195);
-        assert_eq!(target.monitor_mix, 74);
-        assert_eq!(target.compressor, CompressorPreset::Light);
-        assert_eq!(target.eq_preset, EqPreset::HighPassPresenceBoost);
-        assert!(!target.led_live_meter);
-        assert!(target.led_night_mode);
-    }
-
-    #[test]
-    fn summary_mv7_manual_shows_gain_compressor_and_eq() {
-        let slot = PresetSlot::from_device_state("S", &mv7_example_state(), DeviceModel::Mv7);
-        let s = slot.summary(DeviceModel::Mv7);
-        assert!(s.contains("Manual"), "summary: {s}");
-        assert!(s.contains("19.5 dB"), "summary: {s}");
-        assert!(s.contains("Comp: Light"), "summary: {s}");
-        assert!(s.contains("EQ: High Pass + Presence Boost"), "summary: {s}");
-        assert!(!s.contains("HPF"), "MV7 has no HPF: {s}");
-        assert!(!s.contains("Denoiser"), "MV7 has no denoiser: {s}");
-    }
-
-    #[test]
-    fn summary_mv7_auto_shows_position_and_tone() {
-        let mut state = mv7_example_state();
-        state.mode = InputMode::Auto;
-        state.auto_position = MicPosition::Far;
-        state.auto_tone = AutoTone::Dark;
-        let s =
-            PresetSlot::from_device_state("S", &state, DeviceModel::Mv7).summary(DeviceModel::Mv7);
-        assert_eq!(s, "Auto · Far · Dark");
-    }
-
-    #[test]
     fn apply_to_device_state_keeps_playback_mix_for_zero() {
         let mut slot =
             PresetSlot::from_device_state("old", &DeviceState::default(), DeviceModel::Mvx2u);
@@ -1751,7 +1846,7 @@ mod tests {
     fn apply_to_device_state_clamps_hand_edited_values() {
         let mut slot =
             PresetSlot::from_device_state("edited", &DeviceState::default(), DeviceModel::Mvx2u);
-        slot.monitor_mix = 255;
+        slot.monitor_mix = Some(255);
         slot.playback_mix = 150;
         slot.reverb_intensity = Some(101);
         slot.tone = Some(100);
@@ -1856,10 +1951,7 @@ mod tests {
             slot.summary(DeviceModel::Mv6),
             "36 dB · Denoiser on · Tone: 100% Bright"
         );
-        assert_eq!(
-            slot.summary(DeviceModel::Mvx2uGen2),
-            "Manual · 60 dB · Denoiser on"
-        );
+        assert_eq!(slot.summary(DeviceModel::Mvx2uGen2), "60 dB · Denoiser on");
 
         // Lower bounds and Auto mode Tone on MVX2U Gen 2.
         slot.gain_db = -10.0;

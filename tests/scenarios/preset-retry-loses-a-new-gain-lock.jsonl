@@ -1,0 +1,27 @@
+{"scenario": "preset-retry-loses-a-new-gain-lock", "models": ["mvx2u-gen2", "mv6", "mv6-gen2"], "modes": ["fake"]}
+{"preset_dir": "fixtures/presets-mv7plus"}
+{"device": {"gain_tenths": 300}}
+{"tick": 1000}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"device": {"fail_after": 9}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Preset may be only partly loaded: load it again. Reconnected to "}}
+{"click_on": "Main"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"state": {"mv6_gain_locked": true}}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"device": {"fail_after": 4}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Preset may be only partly loaded. Load it again, then turn Gain Lock on. Reconnected to ", "state": {"mv6_gain_locked": false}}}
+{"key": "Enter"}
+{"device": {"fail_after": 4}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Preset may be only partly loaded. Load it again, then turn Gain Lock on. Reconnected to ", "state": {"mv6_gain_locked": false}}}

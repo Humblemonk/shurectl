@@ -1,6 +1,6 @@
 [package]
 name = "shurectl"
-version = "2.21.2"
+version = "2.21.3"
 edition = "2024"
 rust-version = "1.89"
 default-run = "shurectl"
@@ -50,8 +50,8 @@ ureq = { version = "3.6", default-features = false, features = ["rustls-no-provi
 rustls = { version = "0.23.48", default-features = false, features = ["ring"] }
 
 [target.'cfg(unix)'.dependencies]
-# libc is used solely for the stderr suppressor in meter.rs (dup/dup2).
-# WASAPI on Windows does not spam stderr during device probing, so it is not needed there.
+# libc is used for the stderr suppressor in meter.rs (dup/dup2), as WASAPI on Windows does
+# not spam stderr during device probing, and for O_NONBLOCK in main.rs's picker hand-over.
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]

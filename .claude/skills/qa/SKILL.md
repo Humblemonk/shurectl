@@ -29,14 +29,14 @@ Inputs:
 
 | Line | Does |
 | --- | --- |
-| `{"key": "Tab"}`, `{"key": "BackTab", "mods": "shift"}`, `{"key": "c", "mods": "ctrl"}` | One key press, named as crossterm names it (`Enter`, `Esc`, `Up`, `Left`, `Backspace`, `Space`, `F1`, or one character). `"repeat": n` presses it n times |
+| `{"key": "Tab"}`, `{"key": "BackTab", "mods": "shift"}`, `{"key": "c", "mods": "ctrl"}` | One key press, named as crossterm names it (`Enter`, `Esc`, `Up`, `Left`, `Backspace`, `Space`, `F1`, or one character). `"repeat": n` presses it n times at once, as a held key does: a repeated Enter never confirms a prompt, one on a line of its own does |
 | `{"type": "My Preset"}` | One key press per character |
 | `{"click": [col, row]}`, `{"wheel": "up", "at": [col, row]}` | Mouse at a cell |
 | `{"click_on": "Mute:"}` | Click the first cell of the first row containing that text |
 | `{"resize": [80, 24]}` | Redraw at a new size (max 300x120) |
 | `{"tick": 2100}` | Advance the fake clock (ms, max 60000); runs the presence poll (every 2 s) and the live poll (every 1 s: mute, mode, gain and the monitor levels, one GET each, or one line each on the MV7) when they fall due |
 | `{"device": "unplug"}`, `{"device": "replug"}` | Fake device only |
-| `{"device": {"drop_acks": 1, "extra_acks": 1, "refuse": 1, "fail_io": true, "fail_open": true}}` | Inject faults: fewer or more acks after the next CONFIRM, answer the next command with an unknown address (`[Failed]` on the MV7), fail all I/O, fail opening the device again while it stays plugged in (until `false`); `"refuse_writes": n` answers only the MV7's next n writing lines `[Failed]`. A `tick` that runs the live poll can use up `refuse`, and its drain discards queued acks, so put a one-shot fault right before the command it is for |
+| `{"device": {"drop_acks": 1, "extra_acks": 1, "refuse": 1, "fail_io": true, "fail_open": true}}` | Inject faults: fewer or more acks after the next CONFIRM, answer the next command with an unknown address (`[Failed]` on the MV7), fail all I/O, fail opening the device again while it stays plugged in (until `false`); `"fail_after": n` lets n packets through and fails the next one's write once, as a device lost partway through a preset load; `"refuse_writes": n` answers only the MV7's next n writing lines `[Failed]`. A `tick` that runs the live poll can use up `refuse`, and its drain discards queued acks, so put a one-shot fault right before the command it is for |
 | `{"device": {"busy": true}}` | Hold the device's lock as another shurectl would, until `false`: writes wait (milliseconds, not 5 s) and fail as busy, the live poll skips, and a reconnect shows the waiting screen. Only the live poll and a successful `r` read it again once released |
 | `{"device": {"refused_get": "MUTE_BUTTON"}}`, `{"device": {"firmware": "1.3.0.13"}}` | Answer that feature's GETs with an unknown address, or report that firmware version, until cleared with `null` (feature names: the `features` query) |
 | `{"device": {"unanswered_line": "getBlock 1F"}}` | Leave that MV7 command line without any reply, as a mic that ignores it, until cleared with `null` |
@@ -104,7 +104,8 @@ Read **Cross-Device UI Consistency** in `AGENTS.md` and **Shared across all mode
    Gen 2, MV7 and MV7+), then everything against the MV7+, which has the most
    controls. The intended differences listed in AGENTS.md are not findings.
 
-Report each divergence as a recorded scenario whose `expect` fails today. Classes
+Leave out what `.claude/known-issues.md` lists: it was found before and left on purpose.
+Report each other divergence as a recorded scenario whose `expect` fails today. Classes
 worth looking for: a focusable control that does nothing on one model, a label or
 status spelled differently on two models, a click region on the wrong control at one
 height, a key only one model answers, a packet sent in demo mode.
@@ -119,7 +120,8 @@ height, a key only one model answers, a packet sent in demo mode.
 {"record": "save", "as": "tests/scenarios/mute-on-mv6.jsonl", "models": ["mv6"]}
 ```
 
-Paths are relative to where `--qa` runs (`tests/` under the end-to-end runner). Trim the
+`"start"` begins a fresh session at the current size, as the runner replays it, so set up
+what the scenario needs after it. Paths are relative to where `--qa` runs (`tests/` under the end-to-end runner). Trim the
 file to the lines that matter. `cargo test --features qa --test e2e` runs every file
 in `tests/scenarios/` per model in its header and in both fake and demo mode (add
 `"modes": ["fake"]` when it needs the device or the fake's Manual, 24 dB start; `"size":

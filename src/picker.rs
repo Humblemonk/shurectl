@@ -40,6 +40,9 @@ pub struct Picker {
     pub selected: usize,
     pub status: String,
     pub status_is_error: bool,
+    /// `status` says what is running now ("Opening …"), so it shows even
+    /// while the selected row has a reason of its own to show.
+    pub in_progress: bool,
 }
 
 /// What a key or click asks `main.rs` to do.
@@ -59,6 +62,7 @@ impl Picker {
             selected: 0,
             status: String::new(),
             status_is_error: false,
+            in_progress: false,
         };
         picker.set_rows(rows);
         picker
@@ -77,12 +81,26 @@ impl Picker {
             .or_else(|| rows.iter().position(|row| !row.not_genuine))
             .unwrap_or(0);
         self.rows = rows;
+        self.show_found();
+    }
+
+    /// Say how many devices are listed.
+    fn show_found(&mut self) {
         let found = match self.rows.len() {
             0 => "Waiting for a Shure device…".to_string(),
             1 => "1 Shure device found.".to_string(),
             n => format!("{n} Shure devices found."),
         };
         self.set_ok(found);
+    }
+
+    /// Select row `index`. An error about the row selected before goes with
+    /// it, so the status bar is about the one selected now.
+    fn select(&mut self, index: usize) {
+        if index != self.selected {
+            self.selected = index;
+            self.show_found();
+        }
     }
 
     /// The row of the only device listed, when that device read its labels
@@ -113,6 +131,13 @@ impl Picker {
     fn set_status(&mut self, message: impl Into<String>, is_error: bool) {
         self.status = message.into();
         self.status_is_error = is_error;
+        self.in_progress = false;
+    }
+
+    /// Say what `main.rs` is about to do, which takes up to a few seconds.
+    pub fn set_in_progress(&mut self, message: impl Into<String>) {
+        self.set_status(message, false);
+        self.in_progress = true;
     }
 
     pub fn set_ok(&mut self, message: impl Into<String>) {
@@ -128,12 +153,14 @@ impl Picker {
         match code {
             KeyCode::Char('q') | KeyCode::Char('Q') => Some(Command::Quit),
             KeyCode::Char('c') if mods.contains(KeyModifiers::CONTROL) => Some(Command::Quit),
+            // A letter held with Ctrl isn't that letter, as in the main screen.
+            KeyCode::Char(_) if mods.contains(KeyModifiers::CONTROL) => None,
             KeyCode::Up | KeyCode::Char('k') => {
-                self.selected = self.selected.saturating_sub(1);
+                self.select(self.selected.saturating_sub(1));
                 None
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(self.rows.len().saturating_sub(1));
+                self.select((self.selected + 1).min(self.rows.len().saturating_sub(1)));
                 None
             }
             KeyCode::Enter | KeyCode::Char(' ') => {
@@ -153,7 +180,7 @@ impl Picker {
         if index == self.selected {
             return Some(Command::Open(index));
         }
-        self.selected = index;
+        self.select(index);
         None
     }
 }
@@ -189,6 +216,25 @@ mod tests {
 
     const NONE: KeyModifiers = KeyModifiers::NONE;
 
+    /// Ctrl with a letter isn't that letter, except to quit.
+    #[test]
+    fn quit_and_rescan_keys() {
+        let mut picker = Picker::new(Vec::new());
+        for (letter, alone, with_ctrl) in [
+            ('q', Some(Command::Quit), Some(Command::Quit)),
+            ('c', None, Some(Command::Quit)),
+            ('r', Some(Command::Rescan), None),
+            ('j', None, None),
+            ('k', None, None),
+            (' ', None, None),
+        ] {
+            let key = KeyCode::Char(letter);
+            assert_eq!(picker.handle_key(key, NONE), alone, "{letter}");
+            let command = picker.handle_key(key, KeyModifiers::CONTROL);
+            assert_eq!(command, with_ctrl, "Ctrl+{letter}");
+        }
+    }
+
     #[test]
     fn arrows_move_within_the_list_and_enter_opens() {
         let mut picker = Picker::new(sample_rows());
@@ -209,24 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn quit_and_rescan_keys() {
-        let mut picker = Picker::new(sample_rows());
-        assert_eq!(
-            picker.handle_key(KeyCode::Char('q'), NONE),
-            Some(Command::Quit)
-        );
-        assert_eq!(
-            picker.handle_key(KeyCode::Char('c'), KeyModifiers::CONTROL),
-            Some(Command::Quit)
-        );
-        assert_eq!(picker.handle_key(KeyCode::Char('c'), NONE), None);
-        assert_eq!(
-            picker.handle_key(KeyCode::Char('r'), NONE),
-            Some(Command::Rescan)
-        );
-    }
-
-    #[test]
     fn a_click_selects_and_a_second_click_opens() {
         let mut picker = Picker::new(sample_rows());
         assert_eq!(picker.click(1), None);
@@ -234,6 +262,30 @@ mod tests {
         assert_eq!(picker.click(1), Some(Command::Open(1)));
         assert_eq!(picker.click(2), None);
         assert_eq!(picker.selected, 1);
+    }
+
+    /// Otherwise a genuine mic selected after a refused one reads as refused.
+    #[test]
+    fn an_error_goes_when_another_row_is_selected() {
+        let moves: [fn(&mut Picker); 2] = [
+            |picker| {
+                picker.handle_key(KeyCode::Down, NONE);
+            },
+            |picker| {
+                picker.click(1);
+            },
+        ];
+        for select_next in moves {
+            let mut picker = Picker::new(sample_rows());
+            picker.set_err("Can't open: Permission denied.");
+            // ↑ on the first row moves nothing, so its error stays.
+            picker.handle_key(KeyCode::Up, NONE);
+            assert!(picker.status_is_error);
+            select_next(&mut picker);
+            assert_eq!(picker.selected, 1);
+            assert_eq!(picker.status, "2 Shure devices found.");
+            assert!(!picker.status_is_error);
+        }
     }
 
     #[test]
