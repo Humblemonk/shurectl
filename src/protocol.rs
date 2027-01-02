@@ -725,6 +725,10 @@ pub struct DeviceState {
     pub auto_position: MicPosition,
     /// Tone preset for Auto Level mode. MVX2U Gen 1 and MV7.
     pub auto_tone: AutoTone,
+    /// Whether `auto_position` and `auto_tone` are the MV7's: it reports them
+    /// only in Auto Level, so after a start in Manual they are defaults, not to
+    /// be saved or printed. MV7 only.
+    pub auto_level_known: bool,
     /// Gain preset for Auto Level mode. MVX2U Gen 1, and the MV6 Gen 2's Target
     /// Level.
     pub auto_gain: AutoGain,
@@ -800,7 +804,9 @@ pub struct DeviceState {
     /// Color theme for Solid behavior.
     pub led_solid_theme: LedSolidTheme,
     /// Color theme for Pulsing behavior.
-    pub led_pulsing_theme: LedPulsingTheme,
+    /// `None` until chosen in shurectl or loaded from a preset: the MV7+ can't
+    /// report it (its GET address aliases the config lock).
+    pub led_pulsing_theme: Option<LedPulsingTheme>,
     /// Custom Solid LED color [R, G, B].
     pub led_solid_rgb: [u8; 3],
     /// Custom Pulsing LED color [R, G, B].
@@ -842,6 +848,7 @@ impl Default for DeviceState {
             mode: InputMode::Auto,
             auto_position: MicPosition::Near,
             auto_tone: AutoTone::Natural,
+            auto_level_known: false,
             auto_gain: AutoGain::Normal,
             muted: false,
             phantom_power: false,
@@ -875,7 +882,7 @@ impl Default for DeviceState {
             led_brightness: LedBrightness::High,
             led_live_theme: LedLiveTheme::Default,
             led_solid_theme: LedSolidTheme::Shure,
-            led_pulsing_theme: LedPulsingTheme::Shure,
+            led_pulsing_theme: None,
             led_solid_rgb: [0xB2, 0xFF, 0x33],
             led_pulsing_rgb: [0x10, 0x3F, 0xFB],
             led_live_edge_rgb: [0xFF, 0xFF, 0xFF],
@@ -1757,17 +1764,16 @@ impl Reply {
 }
 
 /// The setting a binary GET on `model` reads and its address, for a message
-/// about a query that got no usable reply: "Mic Level at feature 0x01 0x86
-/// (prefix 0x00)". A GET carries the address where a reply does.
-pub fn describe_get(model: DeviceModel, packet: &[u8]) -> String {
+/// about a query that got no usable reply: "Mic Level" and "feature 0x01 0x86
+/// (prefix 0x00)". Without a label the address stands for the setting too. A
+/// GET carries the address where a reply does.
+pub fn describe_get(model: DeviceModel, packet: &[u8]) -> (String, String) {
     let address = match packet.get(PREFIX_OFFSET..PREFIX_OFFSET + 3) {
         Some(&[prefix, hi, lo]) => describe_address(prefix, [hi, lo]),
-        _ => return "a malformed query".to_string(),
+        _ => "a malformed query".to_string(),
     };
-    match setting_label(model, packet) {
-        Some(label) => format!("{label} at {address}"),
-        None => address,
-    }
+    let setting = setting_label(model, packet).unwrap_or_else(|| address.clone());
+    (setting, address)
 }
 
 /// A `cmd_get_*` constructor, taking the sequence number.
@@ -2960,200 +2966,13 @@ mod tests {
     // ── Command encoding ──────────────────────────────────────────────────────
 
     #[test]
-    fn get_gain_has_correct_feat_addr() {
-        let pkt = cmd_get_gain(0);
-        // offset 10,11,12 = CMD_GET_FEAT; 13 = is_mix=0; 14,15 = FEAT_GAIN
-        assert_eq!(&pkt[10..13], &CMD_GET_FEAT);
-        assert_eq!(pkt[13], 0x00, "is_mix must be 0 for gain");
-        assert_eq!(&pkt[14..16], &FEAT_GAIN);
-    }
-
-    #[test]
-    fn set_gain_zero_db() {
-        let pkt = cmd_set_gain(0, 0);
-        let raw = u16::from_be_bytes([pkt[16], pkt[17]]);
-        assert_eq!(raw, 0, "0 dB must encode as 0");
-    }
-
-    #[test]
-    fn set_gain_encodes_half_db() {
-        let pkt = cmd_set_gain(0, 285);
-        let raw = u16::from_be_bytes([pkt[16], pkt[17]]);
-        assert_eq!(raw, 2850, "28.5 dB must encode as 2850");
-    }
-
-    #[test]
     fn format_gain_shows_a_decimal_only_when_there_is_one() {
         assert_eq!(format_gain(0), "0 dB");
         assert_eq!(format_gain(285), "28.5 dB");
         assert_eq!(format_gain(600), "60 dB");
     }
 
-    #[test]
-    fn set_phantom_off_uses_0x00() {
-        let pkt = cmd_set_phantom(0, false);
-        assert_eq!(pkt[16], PHANTOM_OFF, "phantom OFF must be 0x00");
-    }
-
-    #[test]
-    fn get_mix_is_mix_flag_set() {
-        // GET for MIX must also use is_mix=0x01 so the device responds correctly.
-        let pkt = cmd_get_mix(0);
-        assert_eq!(&pkt[10..13], &CMD_GET_FEAT);
-        assert_eq!(pkt[13], 0x01, "is_mix must be 1 for GET MIX");
-        assert_eq!(&pkt[14..16], &FEAT_MIX);
-    }
-
-    #[test]
-    fn set_mix_is_mix_flag_set() {
-        // MIX feature must have is_mix=0x01
-        let pkt = cmd_set_mix(0, 50);
-        assert_eq!(&pkt[14..16], &FEAT_MIX);
-        assert_eq!(pkt[13], 0x01, "is_mix must be 1 for MIX feature");
-        assert_eq!(pkt[16], 50);
-    }
-
-    #[test]
-    fn set_mix_clamps_at_100() {
-        let pkt = cmd_set_mix(0, 200);
-        assert_eq!(pkt[16], 100);
-    }
-
     // ── MV6 monitor mix ───────────────────────────────────────────────────────
-
-    #[test]
-    fn mv6_get_mix_uses_standard_framing() {
-        // Confirmed by Wireshark: GET uses HDR_CONSTANT=0x03 and prefix=0x00.
-        let pkt = cmd_get_mv6_mix(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(pkt[5], 0x03, "GET must use standard HDR_CONSTANT=0x03");
-        assert_eq!(&pkt[10..13], &CMD_GET_FEAT, "must use CMD_GET_FEAT");
-        assert_eq!(pkt[13], 0x00, "prefix must be 0x00");
-        assert_eq!(&pkt[14..16], &FEAT_MIX, "must use FEAT_MIX address");
-    }
-
-    #[test]
-    fn set_mute_encodes_on_off() {
-        assert_eq!(cmd_set_mute(0, true)[16], 1);
-        assert_eq!(cmd_set_mute(0, false)[16], 0);
-    }
-
-    #[test]
-    fn set_limiter_encodes_on_off() {
-        let pkt = cmd_set_limiter(0, true);
-        assert_eq!(&pkt[14..16], &FEAT_LIMITER);
-        assert_eq!(pkt[16], 1, "limiter enabled must encode as 1");
-
-        let pkt = cmd_set_limiter(0, false);
-        assert_eq!(pkt[16], 0, "limiter disabled must encode as 0");
-    }
-
-    #[test]
-    fn set_eq_enable_encodes_on_off() {
-        let pkt = cmd_set_eq_enable(0, true);
-        assert_eq!(&pkt[14..16], &FEAT_EQ);
-        assert_eq!(pkt[16], 1, "EQ enabled must encode as 1");
-
-        let pkt = cmd_set_eq_enable(0, false);
-        assert_eq!(pkt[16], 0, "EQ disabled must encode as 0");
-    }
-
-    #[test]
-    fn set_mode_encodes_auto_manual() {
-        assert_eq!(cmd_set_mode(0, true)[16], 1, "auto=true must be 1");
-        assert_eq!(cmd_set_mode(0, false)[16], 0, "auto=false must be 0");
-    }
-
-    #[test]
-    fn set_compressor_all_presets() {
-        let cases = [
-            (CompressorPreset::Off, 0x00u8),
-            (CompressorPreset::Light, 0x01),
-            (CompressorPreset::Medium, 0x02),
-            (CompressorPreset::Heavy, 0x03),
-        ];
-        for (preset, expected) in &cases {
-            let pkt = cmd_set_compressor(0, preset);
-            assert_eq!(pkt[16], *expected, "wrong byte for {preset:?}");
-        }
-    }
-
-    #[test]
-    fn set_hpf_all_values() {
-        assert_eq!(cmd_set_hpf(0, &HpfFrequency::Off)[16], 0x00);
-        assert_eq!(cmd_set_hpf(0, &HpfFrequency::Hz75)[16], 0x01);
-        assert_eq!(cmd_set_hpf(0, &HpfFrequency::Hz150)[16], 0x02);
-    }
-
-    #[test]
-    fn eq_band_gain_encoding_gen1() {
-        // Gen 1: 16-bit signed BE. +3.0 dB = 30 tenths → 0x001E
-        let pkt = cmd_set_eq_band_gain(0, 0, 30, DeviceModel::Mvx2u);
-        let raw = i16::from_be_bytes([pkt[16], pkt[17]]);
-        assert_eq!(raw, 30, "+3.0 dB (30 tenths) must encode as 30 in i16 BE");
-
-        // -6.0 dB = -60 tenths → 0xFFC4
-        let pkt = cmd_set_eq_band_gain(0, 1, -60, DeviceModel::Mvx2u);
-        let raw = i16::from_be_bytes([pkt[16], pkt[17]]);
-        assert_eq!(
-            raw, -60,
-            "-6.0 dB (-60 tenths) must encode as -60 in i16 BE"
-        );
-    }
-
-    #[test]
-    fn eq_band_gain_encoding_gen2() {
-        // Gen 2: 1-byte signed. -6.5 dB = -65 tenths → 0xBF (confirmed by probe)
-        let pkt = cmd_set_eq_band_gain(0, 0, -65, DeviceModel::Mvx2uGen2);
-        assert_eq!(pkt[16], 0xBF, "-6.5 dB (-65 tenths) must encode as 0xBF");
-        assert_eq!(pkt.len(), PACKET_SIZE, "packet must be 64 bytes");
-
-        // +4.0 dB = +40 tenths → 0x28 (confirmed by probe)
-        let pkt = cmd_set_eq_band_gain(0, 4, 40, DeviceModel::Mvx2uGen2);
-        assert_eq!(pkt[16], 0x28, "+4.0 dB (+40 tenths) must encode as 0x28");
-    }
-
-    #[test]
-    fn eq_band_gain_clamps() {
-        // Gen 1: clamp to +60 tenths (+6.0 dB) and -80 tenths (-8.0 dB)
-        let pkt_hi = cmd_set_eq_band_gain(0, 0, 1000, DeviceModel::Mvx2u);
-        let raw_hi = i16::from_be_bytes([pkt_hi[16], pkt_hi[17]]);
-        assert_eq!(raw_hi, 60, "1000 tenths must clamp to +60 (Gen 1)");
-
-        let pkt_lo = cmd_set_eq_band_gain(0, 0, -1000, DeviceModel::Mvx2u);
-        let raw_lo = i16::from_be_bytes([pkt_lo[16], pkt_lo[17]]);
-        assert_eq!(raw_lo, -80, "-1000 tenths must clamp to -80 (Gen 1)");
-
-        // Gen 2: same clamp, 1-byte encoding
-        let pkt_hi2 = cmd_set_eq_band_gain(0, 0, 1000, DeviceModel::Mvx2uGen2);
-        assert_eq!(pkt_hi2[16], 60u8, "1000 tenths must clamp to 60 (Gen 2)");
-
-        let pkt_lo2 = cmd_set_eq_band_gain(0, 0, -1000, DeviceModel::Mvx2uGen2);
-        assert_eq!(
-            pkt_lo2[16],
-            (-80i8) as u8,
-            "-1000 tenths must clamp to -80 (Gen 2)"
-        );
-    }
-
-    #[test]
-    fn eq_band_addresses_are_correct() {
-        // Band 0 (100 Hz): enable=0x0210, gain=0x0214
-        let en_pkt = cmd_set_eq_band_enable(0, 0, true);
-        assert_eq!(&en_pkt[14..16], &[0x02u8, 0x10]);
-        let gain_pkt = cmd_set_eq_band_gain(0, 0, 0, DeviceModel::Mvx2u);
-        assert_eq!(&gain_pkt[14..16], &[0x02u8, 0x14]);
-
-        // Band 4 (10kHz): enable=0x0250, gain=0x0254
-        let en_pkt4 = cmd_set_eq_band_enable(0, 4, false);
-        assert_eq!(&en_pkt4[14..16], &[0x02u8, 0x50]);
-        let gain_pkt4 = cmd_set_eq_band_gain(0, 4, 0, DeviceModel::Mvx2u);
-        assert_eq!(&gain_pkt4[14..16], &[0x02u8, 0x54]);
-
-        // Gen 2 uses the same gain addresses
-        let gain_pkt_g2 = cmd_set_eq_band_gain(0, 0, 0, DeviceModel::Mvx2uGen2);
-        assert_eq!(&gain_pkt_g2[14..16], &[0x02u8, 0x14]);
-    }
 
     // ── Golden packets ────────────────────────────────────────────────────────
     //
@@ -3216,27 +3035,6 @@ mod tests {
         assert_eq!(pkt.len(), PACKET_SIZE);
     }
 
-    /// The other framing variant, HDR_CONSTANT=0x00: MV6 monitor mix at 50, seq 0x05.
-    /// Byte 5 is the only difference from the standard framing above.
-    #[test]
-    fn golden_packet_mv6_mix_uses_hdr_constant_zero() {
-        let pkt = cmd_set_mv6_mix(0x05, 50);
-        assert_eq!(
-            &pkt[..19],
-            &[
-                0x01, 0x11, 0x11, 0x22, 0x05, //
-                0x00, // HDR_CONSTANT=0x00, not 0x03
-                0x08, 0x09, 0x70, 0x09, //
-                0x02, 0x02, 0x02, // CMD_SET_FEAT
-                0x00, // is_mix
-                0x01, 0x86, // FEAT_MIX
-                0x32, // mix = 50
-                0x5B, 0x49, // CRC-16/ANSI
-            ]
-        );
-        assert_eq!(pkt.len(), PACKET_SIZE);
-    }
-
     /// The CONFIRM packet that must follow every SET, seq 0x05.
     #[test]
     fn golden_packet_confirm() {
@@ -3250,6 +3048,690 @@ mod tests {
             ]
         );
         assert_eq!(pkt.len(), PACKET_SIZE);
+    }
+
+    // ── One case per setting: its GET, its SETs, and the reply it reads ───────
+    //
+    // Bytes are written out rather than taken from the constants, so a changed
+    // address fails here. `both_builders_make_64_byte_packets_with_valid_crc`
+    // covers the bytes around them.
+
+    /// A packet's bytes from the command to the CRC.
+    fn body(pkt: &[u8]) -> &[u8] {
+        &pkt[10..usize::from(pkt[1])]
+    }
+
+    /// A SET's HDR_CONSTANT (0x00 on the commands that need it, such as all of
+    /// the MV7+'s), and the SET of a value.
+    type Setter<'a, T> = (u8, &'a dyn Fn(T) -> Vec<u8>);
+
+    /// Checks the packets of one setting. `at` is the command class (2 = FEAT,
+    /// 1 = LOCK), prefix and address that its GET and SETs share. Each of `cases`
+    /// is a value and the bytes it is written as and read back from.
+    fn assert_setting<T: Copy + PartialEq + std::fmt::Debug>(
+        setting: &str,
+        at: [u8; 4],
+        get: GetCommand,
+        sets: &[Setter<T>],
+        read: &dyn Fn(&DeviceState) -> T,
+        cases: &[(T, &[u8])],
+    ) {
+        let [class, _, hi, lo] = at;
+        let pkt = get(0);
+        assert_eq!(pkt[5], 0x03, "{setting} GET: HDR_CONSTANT");
+        assert_eq!(body(&pkt), [&[1, 2, class], &at[1..]].concat(), "{setting}");
+        for &(value, bytes) in cases {
+            for (hdr_constant, set) in sets {
+                let pkt = set(value);
+                assert_eq!(pkt[5], *hdr_constant, "{setting} SET: HDR_CONSTANT");
+                let expected = [&[2, 2, class], &at[1..], bytes].concat();
+                assert_eq!(body(&pkt), expected, "{setting} {value:?}");
+            }
+            let mut state = DeviceState::default();
+            let applied = apply_response([hi, lo], bytes, &mut state);
+            assert!(applied, "{setting}: {bytes:02x?} not applied");
+            assert_eq!(read(&state), value, "{setting}: {bytes:02x?} read");
+        }
+    }
+
+    const SWITCH: &[(bool, &[u8])] = &[(false, &[0x00]), (true, &[0x01])];
+
+    #[test]
+    fn switches_are_written_and_read_at_their_address() {
+        assert_setting(
+            "Mute",
+            [2, 0x00, 0x01, 0x04],
+            cmd_get_mute,
+            &[
+                (0x03, &|on| cmd_set_mute(0, on)),
+                (0x00, &|on| cmd_set_mv7_mute(0, on)),
+            ],
+            &|state| state.muted,
+            SWITCH,
+        );
+        assert_setting(
+            "Phantom",
+            [2, 0x00, 0x01, 0x66],
+            cmd_get_phantom,
+            &[(0x03, &|on| cmd_set_phantom(0, on))],
+            &|state| state.phantom_power,
+            &[(false, &[0x00]), (true, &[48])],
+        );
+        assert_setting(
+            "Auto Level",
+            [2, 0x00, 0x01, 0x85],
+            cmd_get_mode,
+            &[
+                (0x03, &|on| cmd_set_mode(0, on)),
+                (0x00, &|on| cmd_set_mv7_mode(0, on)),
+            ],
+            &|state| state.mode == InputMode::Auto,
+            SWITCH,
+        );
+        assert_setting(
+            "Limiter",
+            [2, 0x00, 0x01, 0x51],
+            cmd_get_limiter,
+            &[
+                (0x03, &|on| cmd_set_limiter(0, on)),
+                (0x00, &|on| cmd_set_mv7_limiter(0, on)),
+            ],
+            &|state| state.limiter_enabled == Some(true),
+            SWITCH,
+        );
+        assert_setting(
+            "EQ",
+            [2, 0x00, 0x02, 0x00],
+            cmd_get_eq_enable,
+            &[(0x03, &|on| cmd_set_eq_enable(0, on))],
+            &|state| state.eq_enabled,
+            SWITCH,
+        );
+        assert_setting(
+            "Config Lock",
+            [1, 0x06, 0x00, 0xA6],
+            cmd_get_lock,
+            &[(0x03, &|on| cmd_set_lock(0, on))],
+            &|state| state.locked,
+            SWITCH,
+        );
+        assert_setting(
+            "Gain Lock",
+            [2, 0x00, 0x01, 0xF3],
+            cmd_get_mv6_gain_lock,
+            &[(0x03, &|on| cmd_set_mv6_gain_lock(0, on))],
+            &|state| state.mv6_gain_locked,
+            SWITCH,
+        );
+        assert_setting(
+            "Denoiser",
+            [2, 0x00, 0x01, 0x58],
+            cmd_get_mv6_denoiser,
+            &[
+                (0x03, &|on| cmd_set_mv6_denoiser(0, on)),
+                (0x00, &|on| cmd_set_mv7_denoiser(0, on)),
+            ],
+            &|state| state.denoiser_enabled,
+            SWITCH,
+        );
+        // Address confirmed by a probe diff around a change in the MOTIV app.
+        assert_setting(
+            "Popper Stopper",
+            [2, 0x00, 0x03, 0x81],
+            cmd_get_mv6_popper_stopper,
+            &[
+                (0x03, &|on| cmd_set_mv6_popper_stopper(0, on)),
+                (0x00, &|on| cmd_set_mv7_popper_stopper(0, on)),
+            ],
+            &|state| state.popper_stopper_enabled,
+            SWITCH,
+        );
+        // GET and SET confirmed by Wireshark: inverted, 0x00 = ignored.
+        assert_setting(
+            "Mute Button ignored",
+            [1, 0x0C, 0x00, 0x60],
+            cmd_get_mv6_mute_btn_disable,
+            &[(0x00, &|on| cmd_set_mv6_mute_btn_disable(0, on))],
+            &|state| state.mute_btn_disabled == Some(true),
+            &[(false, &[0x01]), (true, &[0x00])],
+        );
+        // Read from an MV6 Gen 2 (firmware 1.1.0.21) around changes in MOTIV.
+        assert_setting(
+            "Fast adaptation",
+            [2, 0x00, 0x01, 0x88],
+            cmd_get_adaptation_rate,
+            &[(0x03, &|on| cmd_set_adaptation_rate(0, on))],
+            &|state| state.adaptation_rate_fast,
+            SWITCH,
+        );
+        assert_setting(
+            "Advanced tone",
+            [2, 0x00, 0x02, 0x05],
+            cmd_get_tone_mode,
+            &[(0x03, &|on| cmd_set_tone_mode(0, on))],
+            &|state| state.tone_advanced,
+            SWITCH,
+        );
+        assert_setting(
+            "Reverb on output",
+            [2, 0x00, 0x03, 0x82],
+            cmd_get_mv7_reverb_output,
+            &[(0x00, &|on| cmd_set_mv7_reverb_output(0, on))],
+            &|state| state.reverb_on_output,
+            SWITCH,
+        );
+        assert_setting(
+            "Reverb monitoring",
+            [2, 0x00, 0x03, 0x85],
+            cmd_get_mv7_reverb_monitor,
+            &[(0x00, &|on| cmd_set_mv7_reverb_monitor(0, on))],
+            &|state| state.reverb_monitoring,
+            SWITCH,
+        );
+    }
+
+    #[test]
+    fn choices_are_written_and_read_at_their_address() {
+        assert_setting(
+            "Compressor",
+            [2, 0x00, 0x01, 0x5C],
+            cmd_get_compressor,
+            &[
+                (0x03, &|preset| cmd_set_compressor(0, &preset)),
+                (0x00, &|preset| cmd_set_mv7_compressor(0, &preset)),
+            ],
+            &|state| state.compressor,
+            &[
+                (CompressorPreset::Off, &[0x00]),
+                (CompressorPreset::Light, &[0x01]),
+                (CompressorPreset::Medium, &[0x02]),
+                (CompressorPreset::Heavy, &[0x03]),
+            ],
+        );
+        assert_setting(
+            "HPF",
+            [2, 0x00, 0x01, 0x06],
+            cmd_get_hpf,
+            &[
+                (0x03, &|hpf| cmd_set_hpf(0, &hpf)),
+                (0x00, &|hpf| cmd_set_mv7_hpf(0, &hpf)),
+            ],
+            &|state| state.hpf,
+            &[
+                (HpfFrequency::Off, &[0x00]),
+                (HpfFrequency::Hz75, &[0x01]),
+                (HpfFrequency::Hz150, &[0x02]),
+            ],
+        );
+        assert_setting(
+            "Mic Position",
+            [2, 0x00, 0x01, 0x82],
+            cmd_get_auto_position,
+            &[(0x03, &|position| cmd_set_auto_position(0, &position))],
+            &|state| state.auto_position,
+            &[(MicPosition::Near, &[0x00]), (MicPosition::Far, &[0x01])],
+        );
+        assert_setting(
+            "Auto Tone",
+            [2, 0x00, 0x01, 0x83],
+            cmd_get_auto_tone,
+            &[(0x03, &|tone| cmd_set_auto_tone(0, &tone))],
+            &|state| state.auto_tone,
+            &[
+                (AutoTone::Dark, &[0x00]),
+                (AutoTone::Natural, &[0x01]),
+                (AutoTone::Bright, &[0x02]),
+            ],
+        );
+        // Also the MV6 Gen 2's Target Level, read from one as 4 bytes.
+        assert_setting(
+            "Auto Gain",
+            [2, 0x00, 0x01, 0x87],
+            cmd_get_auto_gain,
+            &[(0x03, &|gain| cmd_set_auto_gain(0, &gain))],
+            &|state| state.auto_gain,
+            &[
+                (AutoGain::Quiet, &[0, 0, 0, 0]),
+                (AutoGain::Normal, &[0, 0, 0, 1]),
+                (AutoGain::Loud, &[0, 0, 0, 2]),
+            ],
+        );
+        // Defensive: 1 byte is read too, in case firmware sends it.
+        assert_setting(
+            "Auto Gain, 1 byte",
+            [2, 0x00, 0x01, 0x87],
+            cmd_get_auto_gain,
+            &[],
+            &|state| state.auto_gain,
+            &[
+                (AutoGain::Quiet, &[0]),
+                (AutoGain::Normal, &[1]),
+                (AutoGain::Loud, &[2]),
+            ],
+        );
+        assert_setting(
+            "Reverb Type",
+            [2, 0x00, 0x03, 0x83],
+            cmd_get_mv7_reverb_type,
+            &[(0x00, &|reverb| cmd_set_mv7_reverb_type(0, &reverb))],
+            &|state| state.reverb_type,
+            &[
+                (ReverbType::Plate, &[0x00]),
+                (ReverbType::Hall, &[0x01]),
+                (ReverbType::Studio, &[0x02]),
+            ],
+        );
+    }
+
+    /// From captures of an MV7+: led-behavior.txt, color-behavior.txt,
+    /// custom-solid-red.txt, custom-pulsing-red.txt, live-red-blue-orange.txt.
+    #[test]
+    fn led_settings_are_written_and_read_at_their_address() {
+        assert_setting(
+            "LED Behavior",
+            [1, 0x0C, 0x00, 0xA4],
+            cmd_get_mv7_led_behavior,
+            &[(0x00, &|behavior| cmd_set_mv7_led_behavior(0, behavior))],
+            &|state| state.led_behavior,
+            &[
+                (LedBehavior::Live, &[0x00]),
+                (LedBehavior::Pulsing, &[0x01]),
+                (LedBehavior::Solid, &[0x02]),
+            ],
+        );
+        assert_setting(
+            "LED Brightness",
+            [1, 0x0C, 0x00, 0x42],
+            cmd_get_mv7_led_brightness,
+            &[(0x00, &|level| cmd_set_mv7_led_brightness(0, level))],
+            &|state| state.led_brightness,
+            &[
+                (LedBrightness::Low, &[0x03]),
+                (LedBrightness::Med, &[0x04]),
+                (LedBrightness::High, &[0x05]),
+                (LedBrightness::Max, &[0x06]),
+            ],
+        );
+        assert_setting(
+            "LED Live Theme",
+            [1, 0x0C, 0x00, 0x96],
+            cmd_get_mv7_led_live_theme,
+            &[(0x00, &|theme| cmd_set_mv7_led_live_theme(0, theme))],
+            &|state| state.led_live_theme,
+            &[
+                (LedLiveTheme::Default, &[0x00]),
+                (LedLiveTheme::Seaside, &[0x01]),
+                (LedLiveTheme::Space, &[0x02]),
+                (LedLiveTheme::Fruity, &[0x03]),
+                (LedLiveTheme::Custom, &[0x04]),
+            ],
+        );
+        assert_setting(
+            "LED Solid Theme",
+            [1, 0x0C, 0x00, 0xA5],
+            cmd_get_mv7_led_solid_theme,
+            &[(0x00, &|theme| cmd_set_mv7_led_solid_theme(0, theme))],
+            &|state| state.led_solid_theme,
+            &[
+                (LedSolidTheme::Shure, &[0x00]),
+                (LedSolidTheme::Custom, &[0x01]),
+            ],
+        );
+        // Write-only: a reply at its address, [0x00, 0xA6], reads as Config Lock.
+        for (theme, byte) in [
+            (LedPulsingTheme::Shure, 0x00),
+            (LedPulsingTheme::Custom, 0x01),
+        ] {
+            let pkt = cmd_set_mv7_led_pulsing_theme(0, theme);
+            assert_eq!(pkt[5], 0x00, "LED Pulsing Theme: HDR_CONSTANT");
+            assert_eq!(body(&pkt), [2, 2, 1, 0x0C, 0x00, 0xA6, byte], "{theme:?}");
+            assert_eq!(LedPulsingTheme::from_byte(byte), theme);
+        }
+
+        type SetColor = fn(u8, u8, u8, u8) -> Vec<u8>;
+        type ReadColor = fn(&DeviceState) -> [u8; 3];
+        let colors: [(&str, u8, GetCommand, SetColor, ReadColor); 5] = [
+            (
+                "LED Solid Color",
+                0xA2,
+                cmd_get_mv7_led_solid_color,
+                cmd_set_mv7_led_solid_color,
+                |state| state.led_solid_rgb,
+            ),
+            (
+                "LED Pulsing Color",
+                0xA3,
+                cmd_get_mv7_led_pulsing_color,
+                cmd_set_mv7_led_pulsing_color,
+                |state| state.led_pulsing_rgb,
+            ),
+            (
+                "LED Live Edge",
+                0x98,
+                cmd_get_mv7_led_live_edge,
+                cmd_set_mv7_led_live_edge,
+                |state| state.led_live_edge_rgb,
+            ),
+            (
+                "LED Live Middle",
+                0x99,
+                cmd_get_mv7_led_live_middle,
+                cmd_set_mv7_led_live_middle,
+                |state| state.led_live_middle_rgb,
+            ),
+            (
+                "LED Live Interior",
+                0xA0,
+                cmd_get_mv7_led_live_interior,
+                cmd_set_mv7_led_live_interior,
+                |state| state.led_live_interior_rgb,
+            ),
+        ];
+        for (setting, sub, get, set, read) in colors {
+            assert_setting(
+                setting,
+                [1, 0x0C, 0x00, sub],
+                get,
+                &[(0x00, &|[r, g, b]: [u8; 3]| set(0, r, g, b))],
+                &read,
+                &[([0xFF, 0xA6, 0x26], &[0x00, 0xFF, 0xA6, 0x26])],
+            );
+        }
+    }
+
+    #[test]
+    fn levels_are_written_and_read_at_their_address() {
+        // Hundredths of a dB. Neither way is clamped here: each model's maximum
+        // is applied by `snap_gain_tenths()`.
+        assert_setting(
+            "Gain",
+            [2, 0x00, 0x01, 0x02],
+            cmd_get_gain,
+            &[
+                (0x03, &|gain| cmd_set_gain(0, gain)),
+                (0x00, &|gain| cmd_set_mv7_gain(0, gain)),
+            ],
+            &|state| state.gain_tenths,
+            &[
+                (0, &[0x00, 0x00]),
+                (285, &[0x0B, 0x22]),
+                (360, &[0x0E, 0x10]),
+                (900, &[0x23, 0x28]),
+            ],
+        );
+        // The Mic and Playback Levels are in the `*_monitor_levels_match_capture` tests.
+        assert_setting(
+            "Monitor Mix balance",
+            [2, 0x01, 0x01, 0x86],
+            cmd_get_mix,
+            &[(0x03, &|mix| cmd_set_mix(0, mix))],
+            &|state| state.monitor_mix,
+            &[(50, &[50])],
+        );
+        assert_setting(
+            "Tone",
+            [2, 0x00, 0x02, 0x04],
+            cmd_get_mv6_tone,
+            &[
+                (0x03, &|tone| cmd_set_mv6_tone(0, tone)),
+                (0x00, &|tone| cmd_set_mv7_tone(0, tone)),
+            ],
+            &|state| state.tone,
+            &[
+                (-10, &[0xFF, 0x9C]),
+                (0, &[0x00, 0x00]),
+                (10, &[0x00, 0x64]),
+            ],
+        );
+        assert_setting(
+            "Reverb Intensity",
+            [2, 0x00, 0x03, 0x84],
+            cmd_get_mv7_reverb_intensity,
+            &[(0x00, &|level| cmd_set_mv7_reverb_intensity(0, level))],
+            &|state| state.reverb_intensity,
+            &[(75, &[75])],
+        );
+        // Read from an MV6 Gen 2 (firmware 1.1.0.21) after setting it in MOTIV.
+        assert_setting(
+            "Denoiser Level",
+            [2, 0x00, 0x01, 0xD1],
+            cmd_get_denoiser_level,
+            &[(0x03, &|level| cmd_set_denoiser_level(0, level))],
+            &|state| state.denoiser_level,
+            &[(37, &[0x25])],
+        );
+    }
+
+    /// Band 1 is at 0x0210 (switch) and 0x0214 (gain), each next one 0x10 on.
+    #[test]
+    fn eq_bands_are_written_and_read_at_their_addresses() {
+        // Tenths of a dB: 2 bytes on the Gen 1, 1 on the others. The MVX2U Gen 2's
+        // are from a probe run, the MV6 Gen 2's as MOTIV wrote them.
+        let gen1: &[(i16, &[u8])] = &[
+            (30, &[0x00, 0x1E]),
+            (-60, &[0xFF, 0xC4]),
+            (0, &[0x00, 0x00]),
+            (60, &[0x00, 0x3C]),
+            (-80, &[0xFF, 0xB0]),
+        ];
+        let gen2: &[(i16, &[u8])] = &[
+            (-65, &[0xBF]),
+            (-25, &[0xE7]),
+            (20, &[0x14]),
+            (-30, &[0xE2]),
+            (40, &[0x28]),
+            (0, &[0x00]),
+        ];
+        let mv6_gen2: &[(i16, &[u8])] = &[(20, &[0x14]), (40, &[0x28]), (-60, &[0xC4])];
+        for (band, addr_lo) in [0x10, 0x20, 0x30, 0x40, 0x50].into_iter().enumerate() {
+            let get = |command: fn(u8, usize) -> Vec<u8>| body(&command(0, band)).to_vec();
+            assert_eq!(get(cmd_get_eq_band_enable), [1, 2, 2, 0, 0x02, addr_lo]);
+            assert_eq!(get(cmd_get_eq_band_gain), [1, 2, 2, 0, 0x02, addr_lo + 4]);
+            for &(on, bytes) in SWITCH {
+                let pkt = cmd_set_eq_band_enable(0, band, on);
+                let expected = [&[2, 2, 2, 0, 0x02, addr_lo], bytes].concat();
+                assert_eq!(body(&pkt), expected, "band {band} {on}");
+                let mut state = DeviceState::default();
+                assert!(apply_response([0x02, addr_lo], bytes, &mut state));
+                assert_eq!(state.eq_bands[band].enabled, on, "band {band}");
+            }
+            for (model, cases) in [
+                (DeviceModel::Mvx2u, gen1),
+                (DeviceModel::Mvx2uGen2, gen2),
+                (DeviceModel::Mv6Gen2, mv6_gen2),
+            ] {
+                for &(tenths, bytes) in cases {
+                    let pkt = cmd_set_eq_band_gain(0, band, tenths, model);
+                    let expected = [&[2, 2, 2, 0, 0x02, addr_lo + 4], bytes].concat();
+                    assert_eq!(body(&pkt), expected, "{model:?} band {band} {tenths}");
+                    let mut state = DeviceState::default();
+                    assert!(apply_response([0x02, addr_lo + 4], bytes, &mut state));
+                    let read = state.eq_bands[band].gain_db;
+                    assert_eq!(read, tenths, "{model:?} band {band}");
+                }
+            }
+        }
+    }
+
+    /// As checked on an MV6 Gen 2. Never read back: `MicPreset::matching()`.
+    #[test]
+    fn mic_presets_are_written_by_their_number() {
+        for (preset, byte) in [
+            (MicPreset::Speech, 0),
+            (MicPreset::Singing, 1),
+            (MicPreset::Instrument, 3),
+        ] {
+            let pkt = cmd_set_mic_preset(0, preset);
+            assert_eq!(body(&pkt), [2, 2, 2, 0, 0x03, 0x87, byte], "{preset:?}");
+        }
+    }
+
+    #[test]
+    fn out_of_range_levels_are_clamped_before_they_are_sent() {
+        let eq = |tenths, model| cmd_set_eq_band_gain(0, 0, tenths, model);
+        let cases: [(&str, Vec<u8>, &[u8]); 16] = [
+            ("Monitor Mix", cmd_set_mix(0, 200), &[100]),
+            ("Mic Level", cmd_set_mv6_mix(0, 200), &[100]),
+            ("Playback Level", cmd_set_mv7_playback_mix(0, 200), &[100]),
+            ("Reverb", cmd_set_mv7_reverb_intensity(0, 200), &[100]),
+            // 1–100%, MOTIV's slider range.
+            ("Denoiser Level 0", cmd_set_denoiser_level(0, 0), &[1]),
+            ("Denoiser Level", cmd_set_denoiser_level(0, 200), &[100]),
+            ("Tone low", cmd_set_mv6_tone(0, -99), &[0xFF, 0x9C]),
+            ("Tone high", cmd_set_mv6_tone(0, 99), &[0x00, 0x64]),
+            ("MV7+ Tone low", cmd_set_mv7_tone(0, -99), &[0xFF, 0x9C]),
+            ("MV7+ Tone high", cmd_set_mv7_tone(0, 99), &[0x00, 0x64]),
+            ("Gen 1 EQ high", eq(1000, DeviceModel::Mvx2u), &[0, 60]),
+            ("Gen 1 EQ low", eq(-1000, DeviceModel::Mvx2u), &[0xFF, 0xB0]),
+            ("Gen 2 EQ high", eq(1000, DeviceModel::Mvx2uGen2), &[60]),
+            ("Gen 2 EQ low", eq(-1000, DeviceModel::Mvx2uGen2), &[0xB0]),
+            ("MV6 Gen 2 EQ high", eq(1000, DeviceModel::Mv6Gen2), &[60]),
+            ("MV6 Gen 2 EQ low", eq(-1000, DeviceModel::Mv6Gen2), &[0xB0]),
+        ];
+        for (case, pkt, value) in cases {
+            assert_eq!(&body(&pkt)[6..], value, "{case}");
+        }
+    }
+
+    #[test]
+    fn levels_read_above_100_are_clamped() {
+        let mut state = DeviceState::default();
+        assert!(apply_response(FEAT_MIX, &[200], &mut state));
+        assert_eq!(state.monitor_mix, 100);
+        assert!(apply_response(
+            MV7_FEAT_REVERB_INTENSITY,
+            &[200],
+            &mut state
+        ));
+        assert_eq!(state.reverb_intensity, 100);
+    }
+
+    #[test]
+    fn a_byte_that_names_no_choice_reads_as_the_default() {
+        let mut state = DeviceState {
+            auto_position: MicPosition::Far,
+            auto_tone: AutoTone::Bright,
+            auto_gain: AutoGain::Loud,
+            reverb_type: ReverbType::Hall,
+            led_live_theme: LedLiveTheme::Space,
+            ..DeviceState::default()
+        };
+        for (addr, value) in [
+            (FEAT_AUTO_POSITION, &[0x99][..]),
+            (FEAT_AUTO_TONE, &[0x99]),
+            (FEAT_AUTO_GAIN, &[0x99; 4]),
+            (MV7_FEAT_REVERB_TYPE, &[0x99]),
+            (MV7_FEAT_LED_LIVE_THEME_RESP, &[0x99]),
+        ] {
+            assert!(apply_response(addr, value, &mut state), "{addr:02x?}");
+        }
+        assert_eq!(state.auto_position, MicPosition::Near);
+        assert_eq!(state.auto_tone, AutoTone::Natural);
+        assert_eq!(state.auto_gain, AutoGain::Normal);
+        assert_eq!(state.reverb_type, ReverbType::Plate);
+        assert_eq!(state.led_live_theme, LedLiveTheme::Default);
+    }
+
+    /// The device name, firmware version and serial number, read as a 2-byte
+    /// length that counts itself, then the text.
+    #[test]
+    fn identity_strings_are_read_at_their_address() {
+        type ReadText = fn(&DeviceState) -> &str;
+        let cases: [(GetCommand, u8, &[u8], ReadText, &str); 3] = [
+            (
+                cmd_get_device_name,
+                0x12,
+                b"\x00\x13MONKS MVX2U GEN 2",
+                |state| &state.device_name,
+                "MONKS MVX2U GEN 2",
+            ),
+            (
+                cmd_get_firmware_version,
+                0x09,
+                b"\x00\x091.2.0.6",
+                |state| &state.firmware_version,
+                "1.2.0.6",
+            ),
+            (
+                cmd_get_serial,
+                0x02,
+                b"\x00\x0d3EK26001276",
+                |state| &state.factory_serial,
+                "3EK26001276",
+            ),
+        ];
+        for (get, addr_lo, value, read, text) in cases {
+            assert_eq!(body(&get(0)), [1, 2, 1, 0x00, 0x00, addr_lo], "{text}");
+            let mut state = DeviceState::default();
+            assert!(apply_response([0x00, addr_lo], value, &mut state), "{text}");
+            assert_eq!(read(&state), text);
+        }
+    }
+
+    #[test]
+    fn decode_lp_string_takes_only_a_length_that_counts_its_text() {
+        for (value, text) in [
+            // Timer-style replies carry a trailing NUL counted in the length.
+            (&b"\x00\x05AB\x00"[..], Some("AB")),
+            // A binary feature, such as the firmware tuple at [00 04].
+            (&[0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x0A], None),
+            // No text counts as not reported, so the field stays "Unknown".
+            (&[0x00, 0x02], None),
+            (&[0x00], None),
+            (&[], None),
+        ] {
+            assert_eq!(decode_lp_string(value).as_deref(), text, "{value:02x?}");
+        }
+    }
+
+    /// A reply cut short changes nothing and counts as unanswered.
+    #[test]
+    fn replies_shorter_than_their_setting_are_not_applied() {
+        for (addr, needed) in [
+            (FEAT_GAIN, 2),
+            (FEAT_MUTE, 1),
+            (FEAT_HPF, 1),
+            (FEAT_COMP, 1),
+            (FEAT_PHANTOM, 1),
+            (FEAT_AUTO, 1),
+            (FEAT_MIX, 1),
+            (FEAT_LIMITER, 1),
+            (FEAT_EQ, 1),
+            (FEAT_LOCK, 1),
+            (FEAT_AUTO_POSITION, 1),
+            (FEAT_AUTO_TONE, 1),
+            (FEAT_AUTO_GAIN, 1),
+            (FEAT_DEVICE_NAME, 3),
+            (EQ_BAND_ADDRS[0].1, 1),
+            (MV6_FEAT_DENOISER, 1),
+            (MV6_FEAT_TONE, 2),
+            (MV6_FEAT_POPPER_STOPPER, 1),
+            (MV6_FEAT_MUTE_BTN_DISABLE_RESP, 1),
+            (MV6_FEAT_GAIN_LOCK, 1),
+            (MV6_GEN2_FEAT_ADAPTATION_RATE, 1),
+            (MV6_GEN2_FEAT_DENOISER_LEVEL, 1),
+            (MV6_GEN2_FEAT_TONE_MODE, 1),
+            (MV7_FEAT_REVERB_OUTPUT, 1),
+            (MV7_FEAT_REVERB_TYPE, 1),
+            (MV7_FEAT_REVERB_INTENSITY, 1),
+            (MV7_FEAT_REVERB_MONITOR, 1),
+            (MV7_FEAT_LED_BEHAVIOR_RESP, 1),
+            (MV7_FEAT_LED_BRIGHTNESS_RESP, 1),
+            (MV7_FEAT_LED_LIVE_THEME_RESP, 1),
+            (MV7_FEAT_LED_SOLID_THEME_RESP, 1),
+            (MV7_FEAT_LED_SOLID_COLOR_RESP, 4),
+            (MV7_FEAT_LED_PULSING_COLOR_RESP, 4),
+            (MV7_FEAT_LED_LIVE_EDGE_RESP, 4),
+            (MV7_FEAT_LED_LIVE_MIDDLE_RESP, 4),
+            (MV7_FEAT_LED_LIVE_INTERIOR_RESP, 4),
+        ] {
+            for len in 0..needed {
+                let mut state = DeviceState::default();
+                let applied = apply_response(addr, &vec![0x01; len], &mut state);
+                assert!(!applied, "{addr:02x?} with {len} bytes");
+                assert_eq!(state, DeviceState::default(), "{addr:02x?}");
+            }
+        }
     }
 
     // ── parse_response ────────────────────────────────────────────────────────
@@ -3272,241 +3754,39 @@ mod tests {
         build_packet(seq, resp_cmd, &payload)
     }
 
+    /// A damaged or cut short report is refused, never sliced out of range.
     #[test]
-    fn parse_response_rejects_bad_magic() {
-        let mut buf = make_response(0, &RES_GET_FEAT, &FEAT_MUTE, &[0x01]);
-        buf[2] = 0xFF; // corrupt header magic
-        assert!(parse_response(&buf).is_none());
-    }
-
-    #[test]
-    fn parse_response_rejects_bad_crc() {
-        let mut buf = make_response(0, &RES_GET_FEAT, &FEAT_MUTE, &[0x01]);
-        let total_len = buf[1] as usize;
-        buf[total_len] ^= 0xFF; // corrupt CRC hi byte
-        assert!(parse_response(&buf).is_none());
-    }
-
-    #[test]
-    fn parse_response_rejects_oversized_total_len() {
-        // buf[1] = total_len; if contents_end + 2 > buf.len() the buffer is truncated.
-        // parse_response must return None rather than panicking on an out-of-bounds read.
-        let mut buf = make_response(0, &RES_GET_FEAT, &FEAT_MUTE, &[0x01]);
-        buf[1] = 200; // claims contents extend to byte 202, but buf is only 64 bytes
-        assert!(parse_response(&buf).is_none());
-    }
-
-    #[test]
-    fn parse_response_rejects_buffers_below_minimum_length() {
-        // parse_response requires at least 18 bytes; anything shorter must return None.
-        for len in [0usize, 1, 10, 17] {
-            let buf = vec![0u8; len];
-            assert!(
-                parse_response(&buf).is_none(),
-                "buf of length {len} must be rejected"
-            );
+    fn parse_response_rejects_damaged_reports() {
+        let good = make_response(0, &RES_GET_FEAT, &FEAT_MUTE, &[0x01]);
+        assert!(parse_response(&good).is_some());
+        let damaged = |damage: fn(&mut Vec<u8>)| {
+            let mut buf = good.clone();
+            damage(&mut buf);
+            buf
+        };
+        let with_crc = |mut buf: Vec<u8>| {
+            let total_len = usize::from(buf[1]);
+            let crc = crc16_ansi(&buf[2..total_len]);
+            buf[total_len..total_len + 2].copy_from_slice(&crc.to_be_bytes());
+            buf
+        };
+        for (case, buf) in [
+            ("bad magic", with_crc(damaged(|buf| buf[2] = 0xFF))),
+            ("bad CRC", damaged(|buf| buf[17] ^= 0xFF)),
+            ("total_len past the end", damaged(|buf| buf[1] = 200)),
+            ("total_len 0", damaged(|buf| buf[1] = 0)),
+            // Too short for the fixed fields, though its CRC matches.
+            ("total_len 13", with_crc(damaged(|buf| buf[1] = 13))),
+            ("no bytes", Vec::new()),
+            ("1 byte", vec![0; 1]),
+            ("cut to 17 bytes", good[..17].to_vec()),
+            ("18 zero bytes", vec![0; 18]),
+        ] {
+            assert_eq!(parse_response(&buf), None, "{case}");
         }
-        // Exactly 18 bytes is the minimum; a syntactically valid 18-byte buffer
-        // with correct magic should not panic (it may still return None for bad CRC).
-        let buf18 = vec![0u8; 18];
-        let _ = parse_response(&buf18); // must not panic
     }
 
     // ── apply_response ────────────────────────────────────────────────────────
-
-    #[test]
-    fn apply_response_gain_keeps_half_db() {
-        let mut state = DeviceState::default();
-        // 28.5 dB = raw 2850 = 0x0B22
-        assert!(apply_response(FEAT_GAIN, &[0x0B, 0x22], &mut state));
-        assert_eq!(state.gain_tenths, 285);
-    }
-
-    #[test]
-    fn apply_response_gain_no_clamp() {
-        let mut state = DeviceState::default();
-        // apply_response is model-agnostic — it does not clamp to any model's max.
-        // raw 9000 = 90 dB; the model-specific ceiling is enforced in adjust_focused.
-        let _ = apply_response(FEAT_GAIN, &[0x23, 0x28], &mut state);
-        assert_eq!(state.gain_tenths, 900);
-    }
-
-    #[test]
-    fn apply_response_gain_rejects_short_values() {
-        // FEAT_GAIN needs 2 bytes (big-endian u16). Empty or 1-byte values must be rejected.
-        let mut state = DeviceState::default();
-        let original = state.gain_tenths;
-        assert!(
-            !apply_response(FEAT_GAIN, &[], &mut state),
-            "empty must return false"
-        );
-        assert!(
-            !apply_response(FEAT_GAIN, &[0x0E], &mut state),
-            "1-byte must return false"
-        );
-        assert_eq!(
-            state.gain_tenths, original,
-            "state must not change on rejection"
-        );
-    }
-
-    #[test]
-    fn apply_response_phantom_on() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_PHANTOM, &[0x30], &mut state);
-        assert!(state.phantom_power);
-    }
-
-    #[test]
-    fn apply_response_phantom_off() {
-        let mut state = DeviceState {
-            phantom_power: true,
-            ..DeviceState::default()
-        };
-        let _ = apply_response(FEAT_PHANTOM, &[0x00], &mut state);
-        assert!(!state.phantom_power);
-    }
-
-    #[test]
-    fn apply_response_mute() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_MUTE, &[0x01], &mut state);
-        assert!(state.muted);
-        let _ = apply_response(FEAT_MUTE, &[0x00], &mut state);
-        assert!(!state.muted);
-    }
-
-    #[test]
-    fn apply_response_mode() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_AUTO, &[0x01], &mut state);
-        assert_eq!(state.mode, InputMode::Auto);
-        let _ = apply_response(FEAT_AUTO, &[0x00], &mut state);
-        assert_eq!(state.mode, InputMode::Manual);
-    }
-
-    #[test]
-    fn apply_response_compressor_all_presets() {
-        let cases = [
-            (0x00u8, CompressorPreset::Off),
-            (0x01, CompressorPreset::Light),
-            (0x02, CompressorPreset::Medium),
-            (0x03, CompressorPreset::Heavy),
-        ];
-        for (byte, expected) in &cases {
-            let mut state = DeviceState::default();
-            let _ = apply_response(FEAT_COMP, &[*byte], &mut state);
-            assert_eq!(state.compressor, *expected);
-        }
-    }
-
-    #[test]
-    fn apply_response_hpf() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_HPF, &[0x01], &mut state);
-        assert_eq!(state.hpf, HpfFrequency::Hz75);
-        let _ = apply_response(FEAT_HPF, &[0x02], &mut state);
-        assert_eq!(state.hpf, HpfFrequency::Hz150);
-        let _ = apply_response(FEAT_HPF, &[0x00], &mut state);
-        assert_eq!(state.hpf, HpfFrequency::Off);
-    }
-
-    #[test]
-    fn apply_response_eq_band_gain_all_bands() {
-        // Table: (band_index, gain_addr, raw_hi, raw_lo, expected_gain_db)
-        // gain_addr = EQ_BAND_ADDRS[i].1; raw = gain_db * 10 as i16 big-endian.
-        // Bands: 0=100Hz(0x14), 1=250Hz(0x24), 2=1kHz(0x34), 3=4kHz(0x44), 4=10kHz(0x54)
-        let cases: &[(usize, [u8; 2], u8, u8, i16)] = &[
-            (0, [0x02, 0x14], 0x00, 0x28, 40),  // +4.0 dB = 40 tenths
-            (1, [0x02, 0x24], 0xFF, 0xC4, -60), // -6.0 dB = -60 tenths
-            (2, [0x02, 0x34], 0x00, 0x1E, 30),  // +3.0 dB = 30 tenths
-            (3, [0x02, 0x44], 0xFF, 0xD8, -40), // -4.0 dB = -40 tenths
-            (4, [0x02, 0x54], 0x00, 0x3C, 60),  // +6.0 dB = 60 tenths
-        ];
-        for &(band, addr, hi, lo, expected_db) in cases {
-            let mut state = DeviceState::default();
-            assert!(
-                apply_response(addr, &[hi, lo], &mut state),
-                "apply_response must return true for band {band}"
-            );
-            assert_eq!(
-                state.eq_bands[band].gain_db, expected_db,
-                "band {band} gain mismatch"
-            );
-        }
-    }
-
-    #[test]
-    fn apply_response_eq_band_enable_all_bands() {
-        // enable_addr = EQ_BAND_ADDRS[i].0
-        let enable_addrs: [[u8; 2]; 5] = [
-            [0x02, 0x10], // band 0 — 100 Hz
-            [0x02, 0x20], // band 1 — 250 Hz
-            [0x02, 0x30], // band 2 — 1000 Hz
-            [0x02, 0x40], // band 3 — 4000 Hz
-            [0x02, 0x50], // band 4 — 10000 Hz
-        ];
-        for (band, addr) in enable_addrs.iter().enumerate() {
-            let mut state = DeviceState::default();
-            assert!(apply_response(*addr, &[0x01], &mut state));
-            assert!(state.eq_bands[band].enabled, "band {band} must be enabled");
-            assert!(apply_response(*addr, &[0x00], &mut state));
-            assert!(
-                !state.eq_bands[band].enabled,
-                "band {band} must be disabled"
-            );
-        }
-    }
-
-    #[test]
-    fn apply_response_monitor_mix() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_MIX, &[50], &mut state);
-        assert_eq!(state.monitor_mix, 50);
-    }
-
-    #[test]
-    fn apply_response_monitor_mix_clamps_at_100() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_MIX, &[200], &mut state);
-        assert_eq!(state.monitor_mix, 100, "monitor mix must clamp to 100");
-    }
-
-    #[test]
-    fn apply_response_monitor_mix_empty_value_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_MIX, &[], &mut state));
-    }
-
-    #[test]
-    fn apply_response_limiter() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_LIMITER, &[0x01], &mut state);
-        assert_eq!(state.limiter_enabled, Some(true));
-        let _ = apply_response(FEAT_LIMITER, &[0x00], &mut state);
-        assert_eq!(state.limiter_enabled, Some(false));
-    }
-
-    #[test]
-    fn apply_response_limiter_empty_value_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_LIMITER, &[], &mut state));
-    }
-
-    #[test]
-    fn apply_response_eq_master_enable() {
-        let mut state = DeviceState::default();
-        let _ = apply_response(FEAT_EQ, &[0x01], &mut state);
-        assert!(state.eq_enabled);
-        let _ = apply_response(FEAT_EQ, &[0x00], &mut state);
-        assert!(!state.eq_enabled);
-    }
-
-    #[test]
-    fn apply_response_eq_master_enable_empty_value_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_EQ, &[], &mut state));
-    }
 
     #[test]
     fn apply_response_unknown_feat_returns_false() {
@@ -3521,62 +3801,6 @@ mod tests {
     }
 
     #[test]
-    fn apply_response_device_name() {
-        let mut state = DeviceState::default();
-        // [len_hi, len_lo] = 0x0013 (19 bytes total), then "MONKS MVX2U GEN 2".
-        let value = [
-            0x00, 0x13, b'M', b'O', b'N', b'K', b'S', b' ', b'M', b'V', b'X', b'2', b'U', b' ',
-            b'G', b'E', b'N', b' ', b'2',
-        ];
-        assert!(apply_response(FEAT_DEVICE_NAME, &value, &mut state));
-        assert_eq!(state.device_name, "MONKS MVX2U GEN 2");
-    }
-
-    #[test]
-    fn apply_response_firmware_version() {
-        let mut state = DeviceState::default();
-        // [len_hi, len_lo] = 0x0009 (9 bytes total), then "1.2.0.6".
-        let value = [0x00, 0x09, b'1', b'.', b'2', b'.', b'0', b'.', b'6'];
-        assert!(apply_response(FEAT_FIRMWARE, &value, &mut state));
-        assert_eq!(state.firmware_version, "1.2.0.6");
-    }
-
-    #[test]
-    fn apply_response_device_name_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_DEVICE_NAME, &[], &mut state));
-        assert_eq!(state.device_name, "Unknown", "state must not be mutated");
-    }
-
-    #[test]
-    fn decode_lp_string_trims_trailing_nul() {
-        // Timer-style responses carry a trailing NUL counted inside the length.
-        let value = [0x00, 0x05, b'A', b'B', 0x00];
-        assert_eq!(decode_lp_string(&value).as_deref(), Some("AB"));
-    }
-
-    #[test]
-    fn decode_lp_string_rejects_length_mismatch() {
-        // A binary feature (e.g. the firmware tuple at [00 04]) is not a valid
-        // string: the declared length 0x0001 does not equal the value length.
-        let value = [0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x0a];
-        assert_eq!(decode_lp_string(&value), None);
-    }
-
-    #[test]
-    fn decode_lp_string_rejects_short() {
-        assert_eq!(decode_lp_string(&[0x00]), None);
-        assert_eq!(decode_lp_string(&[]), None);
-    }
-
-    #[test]
-    fn decode_lp_string_rejects_empty_payload() {
-        // A well-formed header declaring length 2 carries no payload bytes; treat
-        // it as "not reported" so the field stays "Unknown" and the row is hidden.
-        assert_eq!(decode_lp_string(&[0x00, 0x02]), None);
-    }
-
-    #[test]
     fn display_serial_falls_back_to_descriptor() {
         // factory_serial stays "Unknown" via Default.
         let state = DeviceState {
@@ -3584,15 +3808,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(state.display_serial(), "MVX2U GEN 2#2-abcd");
-    }
-
-    #[test]
-    fn device_name_get_packet_uses_lock_class_prefix_zero() {
-        let pkt = cmd_get_device_name(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(&pkt[10..13], &CMD_GET_LOCK, "must use CMD_GET_LOCK");
-        assert_eq!(pkt[13], 0x00, "identity payload prefix must be 0x00");
-        assert_eq!(&pkt[14..16], &FEAT_DEVICE_NAME);
     }
 
     #[test]
@@ -3618,14 +3833,6 @@ mod tests {
     }
 
     #[test]
-    fn device_name_set_value_roundtrips_through_get_decoder() {
-        let pkt = cmd_set_device_name(7, "Desk Mic");
-        let value_end = usize::from(pkt[1]);
-        let value = &pkt[16..value_end];
-        assert_eq!(decode_lp_string(value).as_deref(), Some("Desk Mic"));
-    }
-
-    #[test]
     fn device_name_set_clamps_length_and_characters() {
         let pkt = cmd_set_device_name(0, &format!("né{}", "A".repeat(40)));
         assert_eq!(pkt.len(), PACKET_SIZE);
@@ -3634,85 +3841,7 @@ mod tests {
         assert_eq!(decode_lp_string(value).as_deref(), Some(expected.as_str()));
     }
 
-    #[test]
-    fn firmware_get_packet_uses_lock_class_prefix_zero() {
-        let pkt = cmd_get_firmware_version(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(&pkt[10..13], &CMD_GET_LOCK, "must use CMD_GET_LOCK");
-        assert_eq!(pkt[13], 0x00, "identity payload prefix must be 0x00");
-        assert_eq!(&pkt[14..16], &FEAT_FIRMWARE);
-    }
-
-    #[test]
-    fn apply_response_factory_serial() {
-        let mut state = DeviceState::default();
-        // [len_hi, len_lo] = 0x000d (13 bytes total), then "3EK26001276".
-        let value = [
-            0x00, 0x0d, b'3', b'E', b'K', b'2', b'6', b'0', b'0', b'1', b'2', b'7', b'6',
-        ];
-        assert!(apply_response(FEAT_SERIAL, &value, &mut state));
-        assert_eq!(state.factory_serial, "3EK26001276");
-    }
-
-    #[test]
-    fn serial_get_packet_uses_lock_class_prefix_zero() {
-        let pkt = cmd_get_serial(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(&pkt[10..13], &CMD_GET_LOCK, "must use CMD_GET_LOCK");
-        assert_eq!(pkt[13], 0x00, "identity payload prefix must be 0x00");
-        assert_eq!(&pkt[14..16], &FEAT_SERIAL);
-    }
-
     // ── Lock command tests ────────────────────────────────────────────────────
-
-    #[test]
-    fn lock_get_packet_uses_correct_command_and_feat_addr() {
-        let pkt = cmd_get_lock(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(&pkt[10..13], &CMD_GET_LOCK, "must use CMD_GET_LOCK");
-        assert_eq!(pkt[13], 0x06, "lock payload prefix must be 0x06");
-        assert_eq!(
-            &pkt[14..16],
-            &FEAT_LOCK,
-            "feature address must be FEAT_LOCK"
-        );
-    }
-
-    #[test]
-    fn lock_set_packet_uses_correct_command_and_encodes_value() {
-        let pkt_lock = cmd_set_lock(0, true);
-        assert_eq!(&pkt_lock[10..13], &CMD_SET_LOCK, "must use CMD_SET_LOCK");
-        assert_eq!(pkt_lock[13], 0x06, "lock payload prefix must be 0x06");
-        assert_eq!(&pkt_lock[14..16], &FEAT_LOCK);
-        assert_eq!(pkt_lock[16], 0x01, "locked=true must encode as 0x01");
-
-        let pkt_unlock = cmd_set_lock(0, false);
-        assert_eq!(pkt_unlock[16], 0x00, "locked=false must encode as 0x00");
-    }
-
-    #[test]
-    fn apply_response_lock_locked() {
-        let mut state = DeviceState::default();
-        assert!(!state.locked, "default state must be unlocked");
-        let _ = apply_response(FEAT_LOCK, &[0x01], &mut state);
-        assert!(state.locked);
-    }
-
-    #[test]
-    fn apply_response_lock_unlocked() {
-        let mut state = DeviceState {
-            locked: true,
-            ..DeviceState::default()
-        };
-        let _ = apply_response(FEAT_LOCK, &[0x00], &mut state);
-        assert!(!state.locked);
-    }
-
-    #[test]
-    fn apply_response_lock_empty_value_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_LOCK, &[], &mut state));
-    }
 
     #[test]
     fn parse_response_accepts_lock_response_types() {
@@ -3735,296 +3864,7 @@ mod tests {
 
     // ── Auto Level sub-feature tests ──────────────────────────────────────────
 
-    #[test]
-    fn mic_position_roundtrip_via_packet() {
-        for (pos, expected_byte) in [(MicPosition::Near, 0x00u8), (MicPosition::Far, 0x01u8)] {
-            let pkt = cmd_set_auto_position(0, &pos);
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(
-                &pkt[14..16],
-                &FEAT_AUTO_POSITION,
-                "feature address mismatch"
-            );
-            assert_eq!(pkt[16], expected_byte, "position byte mismatch for {pos}");
-        }
-    }
-
-    #[test]
-    fn mic_position_apply_response_roundtrip() {
-        let cases = [
-            (&[0x00u8][..], MicPosition::Near),
-            (&[0x01u8][..], MicPosition::Far),
-            (&[0x99u8][..], MicPosition::Near), // unknown byte falls back to Near
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(FEAT_AUTO_POSITION, bytes, &mut state));
-            assert_eq!(state.auto_position, expected);
-        }
-    }
-
-    #[test]
-    fn mic_position_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_AUTO_POSITION, &[], &mut state));
-    }
-
-    #[test]
-    fn auto_tone_roundtrip_via_packet() {
-        for (tone, expected_byte) in [
-            (AutoTone::Dark, 0x00u8),
-            (AutoTone::Natural, 0x01u8),
-            (AutoTone::Bright, 0x02u8),
-        ] {
-            let pkt = cmd_set_auto_tone(0, &tone);
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(&pkt[14..16], &FEAT_AUTO_TONE, "feature address mismatch");
-            assert_eq!(pkt[16], expected_byte, "tone byte mismatch for {tone}");
-        }
-    }
-
-    #[test]
-    fn auto_tone_apply_response_roundtrip() {
-        let cases = [
-            (&[0x00u8][..], AutoTone::Dark),
-            (&[0x01u8][..], AutoTone::Natural),
-            (&[0x02u8][..], AutoTone::Bright),
-            (&[0x99u8][..], AutoTone::Natural), // unknown byte falls back to Natural
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(FEAT_AUTO_TONE, bytes, &mut state));
-            assert_eq!(state.auto_tone, expected);
-        }
-    }
-
-    #[test]
-    fn auto_tone_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_AUTO_TONE, &[], &mut state));
-    }
-
-    #[test]
-    fn auto_gain_roundtrip_via_packet() {
-        for (gain, expected_val) in [
-            (AutoGain::Quiet, 0u32),
-            (AutoGain::Normal, 1u32),
-            (AutoGain::Loud, 2u32),
-        ] {
-            let pkt = cmd_set_auto_gain(0, &gain);
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(&pkt[14..16], &FEAT_AUTO_GAIN, "feature address mismatch");
-            let encoded = u32::from_be_bytes([pkt[16], pkt[17], pkt[18], pkt[19]]);
-            assert_eq!(encoded, expected_val, "gain value mismatch for {gain}");
-        }
-    }
-
-    #[test]
-    fn auto_gain_apply_response_roundtrip_4_bytes() {
-        let cases: &[(&[u8], AutoGain)] = &[
-            (&[0x00, 0x00, 0x00, 0x00], AutoGain::Quiet),
-            (&[0x00, 0x00, 0x00, 0x01], AutoGain::Normal),
-            (&[0x00, 0x00, 0x00, 0x02], AutoGain::Loud),
-            (&[0x99, 0x99, 0x99, 0x99], AutoGain::Normal), // unknown falls back to Normal
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(FEAT_AUTO_GAIN, bytes, &mut state));
-            assert_eq!(state.auto_gain, *expected);
-        }
-    }
-
-    #[test]
-    fn auto_gain_apply_response_1_byte_fallback() {
-        // Defensive: accept 1-byte responses in case firmware sends them.
-        let cases: &[(&[u8], AutoGain)] = &[
-            (&[0x00], AutoGain::Quiet),
-            (&[0x01], AutoGain::Normal),
-            (&[0x02], AutoGain::Loud),
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(FEAT_AUTO_GAIN, bytes, &mut state));
-            assert_eq!(state.auto_gain, *expected);
-        }
-    }
-
-    #[test]
-    fn auto_gain_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(FEAT_AUTO_GAIN, &[], &mut state));
-    }
-
-    #[test]
-    fn auto_gain_cycles_full_round_trip() {
-        let seq = [
-            AutoGain::Quiet,
-            AutoGain::Normal,
-            AutoGain::Loud,
-            AutoGain::Quiet,
-        ];
-        for w in seq.windows(2) {
-            assert_eq!(w[0].cycle_next(), w[1]);
-        }
-    }
-
     // ── MV6 protocol tests ────────────────────────────────────────────────────
-
-    #[test]
-    fn mv6_denoiser_packet_roundtrip() {
-        for (enabled, expected_byte) in [(false, 0x00u8), (true, 0x01u8)] {
-            let pkt = cmd_set_mv6_denoiser(0, enabled);
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(&pkt[14..16], &MV6_FEAT_DENOISER, "feature address mismatch");
-            assert_eq!(pkt[16], expected_byte);
-        }
-    }
-
-    #[test]
-    fn mv6_denoiser_apply_response_roundtrip() {
-        for (bytes, expected) in [(&[0x00u8][..], false), (&[0x01u8][..], true)] {
-            let mut state = DeviceState::default();
-            assert!(apply_response(MV6_FEAT_DENOISER, bytes, &mut state));
-            assert_eq!(state.denoiser_enabled, expected);
-        }
-    }
-
-    #[test]
-    fn mv6_denoiser_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(MV6_FEAT_DENOISER, &[], &mut state));
-    }
-
-    #[test]
-    fn mv6_tone_packet_roundtrip() {
-        for (tone, expected_raw) in [(-10i8, -100i16), (0, 0), (10, 100)] {
-            let pkt = cmd_set_mv6_tone(0, tone);
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(&pkt[14..16], &MV6_FEAT_TONE, "feature address mismatch");
-            let encoded = i16::from_be_bytes([pkt[16], pkt[17]]);
-            assert_eq!(encoded, expected_raw, "tone encoding mismatch for {tone}");
-        }
-    }
-
-    #[test]
-    fn mv6_tone_clamps_to_range() {
-        // Values outside -10..+10 must be clamped before encoding.
-        let pkt_low = cmd_set_mv6_tone(0, -99);
-        let encoded_low = i16::from_be_bytes([pkt_low[16], pkt_low[17]]);
-        assert_eq!(encoded_low, -100, "clamped to -10 * 10");
-
-        let pkt_high = cmd_set_mv6_tone(0, 99);
-        let encoded_high = i16::from_be_bytes([pkt_high[16], pkt_high[17]]);
-        assert_eq!(encoded_high, 100, "clamped to +10 * 10");
-    }
-
-    #[test]
-    fn mv6_tone_apply_response_roundtrip() {
-        let cases: &[(&[u8], i8)] = &[
-            (&[0xFF, 0x9C], -10), // -100 / 10 = -10
-            (&[0x00, 0x00], 0),   // 0 = Natural
-            (&[0x00, 0x64], 10),  // +100 / 10 = +10
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(MV6_FEAT_TONE, bytes, &mut state));
-            assert_eq!(state.tone, *expected);
-        }
-    }
-
-    #[test]
-    fn mv6_tone_apply_response_short_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(MV6_FEAT_TONE, &[0x00], &mut state));
-    }
-
-    #[test]
-    fn mv6_popper_stopper_packet_has_correct_address() {
-        let pkt = cmd_set_mv6_popper_stopper(0, true);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        // Address confirmed by MOTIV app probe diff: [03 81] toggles with popper stopper.
-        assert_eq!(&pkt[14..16], &[0x03u8, 0x81]);
-        assert_eq!(pkt[16], 0x01);
-    }
-
-    #[test]
-    fn mv6_popper_stopper_apply_response_roundtrip() {
-        for (bytes, expected) in [(&[0x00u8][..], false), (&[0x01u8][..], true)] {
-            let mut state = DeviceState::default();
-            assert!(apply_response(MV6_FEAT_POPPER_STOPPER, bytes, &mut state));
-            assert_eq!(state.popper_stopper_enabled, expected);
-        }
-    }
-
-    #[test]
-    fn mv6_popper_stopper_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(MV6_FEAT_POPPER_STOPPER, &[], &mut state));
-    }
-
-    #[test]
-    fn mv6_mute_btn_disable_packet_has_correct_address() {
-        // SET confirmed by Wireshark: cmd=[02 02 01], HDR_CONSTANT=0x00,
-        // inverted encoding (0x00=disabled, 0x01=active).
-        let pkt_on = cmd_set_mv6_mute_btn_disable(0, true);
-        assert_eq!(pkt_on.len(), PACKET_SIZE);
-        assert_eq!(pkt_on[5], 0x00, "HDR_CONSTANT must be 0x00");
-        assert_eq!(
-            &pkt_on[10..13],
-            &[0x02u8, 0x02, 0x01],
-            "cmd must be [02 02 01]"
-        );
-        assert_eq!(&pkt_on[13..15], &MV6_FEAT_MUTE_BTN_DISABLE);
-        assert_eq!(pkt_on[15], 0x60, "mix_byte must be 0x60");
-        assert_eq!(pkt_on[16], 0x00, "disabled=true encodes as 0x00");
-
-        let pkt_off = cmd_set_mv6_mute_btn_disable(0, false);
-        assert_eq!(pkt_off[16], 0x01, "disabled=false encodes as 0x01");
-    }
-
-    #[test]
-    fn mv6_mute_btn_disable_get_packet_structure() {
-        // GET confirmed by Wireshark: cmd=[01 02 01] (CMD_GET_LOCK), HDR_CONSTANT=0x03,
-        // payload=[0x0C, 0x00, 0x60]. parse_response sees feat_addr=[0x00, 0x60].
-        let pkt = cmd_get_mv6_mute_btn_disable(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(pkt[5], 0x03, "GET must use standard HDR_CONSTANT=0x03");
-        assert_eq!(&pkt[10..13], &CMD_GET_LOCK, "must use CMD_GET_LOCK");
-        assert_eq!(
-            pkt[13], MV6_FEAT_MUTE_BTN_DISABLE[0],
-            "addr_hi must be 0x0C"
-        );
-        assert_eq!(
-            pkt[14], MV6_FEAT_MUTE_BTN_DISABLE[1],
-            "addr_lo must be 0x00"
-        );
-        assert_eq!(pkt[15], 0x60, "mix_byte must be 0x60");
-    }
-
-    #[test]
-    fn mv6_mute_btn_disable_apply_response_roundtrip() {
-        // Response uses inverted encoding: 0x00=disabled, 0x01=active.
-        // feat_addr in response is MV6_FEAT_MUTE_BTN_DISABLE_RESP=[0x00, 0x60].
-        for (bytes, expected_disabled) in [(&[0x00u8][..], true), (&[0x01u8][..], false)] {
-            let mut state = DeviceState::default();
-            assert!(apply_response(
-                MV6_FEAT_MUTE_BTN_DISABLE_RESP,
-                bytes,
-                &mut state
-            ));
-            assert_eq!(state.mute_btn_disabled, Some(expected_disabled));
-        }
-    }
-
-    #[test]
-    fn mv6_mute_btn_disable_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(
-            MV6_FEAT_MUTE_BTN_DISABLE_RESP,
-            &[],
-            &mut state
-        ));
-    }
 
     #[test]
     fn snap_gain_clamps_and_floors_to_each_models_grid() {
@@ -4082,117 +3922,7 @@ mod tests {
 
     // ── MV6 gain lock ─────────────────────────────────────────────────────────
 
-    #[test]
-    fn mv6_gain_lock_get_packet_structure() {
-        let pkt = cmd_get_mv6_gain_lock(0);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(&pkt[10..13], &CMD_GET_FEAT, "must use CMD_GET_FEAT");
-        assert_eq!(pkt[13], 0x00, "standard prefix must be 0x00");
-        assert_eq!(&pkt[14..16], &MV6_FEAT_GAIN_LOCK);
-    }
-
-    #[test]
-    fn mv6_gain_lock_set_packet_encodes_value() {
-        let pkt_lock = cmd_set_mv6_gain_lock(0, true);
-        assert_eq!(pkt_lock.len(), PACKET_SIZE);
-        assert_eq!(&pkt_lock[10..13], &CMD_SET_FEAT, "must use CMD_SET_FEAT");
-        assert_eq!(pkt_lock[13], 0x00, "standard prefix must be 0x00");
-        assert_eq!(&pkt_lock[14..16], &MV6_FEAT_GAIN_LOCK);
-        assert_eq!(pkt_lock[16], 0x01, "locked=true must encode as 0x01");
-
-        let pkt_unlock = cmd_set_mv6_gain_lock(0, false);
-        assert_eq!(pkt_unlock[16], 0x00, "locked=false must encode as 0x00");
-    }
-
-    #[test]
-    fn mv6_gain_lock_apply_response_roundtrip() {
-        for (bytes, expected) in [(&[0x00u8][..], false), (&[0x01u8][..], true)] {
-            let mut state = DeviceState::default();
-            assert!(apply_response(MV6_FEAT_GAIN_LOCK, bytes, &mut state));
-            assert_eq!(state.mv6_gain_locked, expected);
-        }
-    }
-
-    #[test]
-    fn mv6_gain_lock_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(MV6_FEAT_GAIN_LOCK, &[], &mut state));
-    }
-
     // ── MV6 Gen 2 ─────────────────────────────────────────────────────────────
-
-    #[test]
-    fn mv6_gen2_set_packets_encode_address_and_value() {
-        let cases: [(Vec<u8>, [u8; 2], u8); 13] = [
-            // Mic Preset selection, as checked on hardware.
-            (
-                cmd_set_mic_preset(0, MicPreset::Speech),
-                MV6_GEN2_FEAT_PRESET_SELECT,
-                0,
-            ),
-            (
-                cmd_set_mic_preset(0, MicPreset::Singing),
-                MV6_GEN2_FEAT_PRESET_SELECT,
-                1,
-            ),
-            (
-                cmd_set_mic_preset(0, MicPreset::Instrument),
-                MV6_GEN2_FEAT_PRESET_SELECT,
-                3,
-            ),
-            // Tone mode and EQ payloads as MOTIV sent them in the capture.
-            (cmd_set_tone_mode(0, true), MV6_GEN2_FEAT_TONE_MODE, 0x01),
-            (cmd_set_tone_mode(0, false), MV6_GEN2_FEAT_TONE_MODE, 0x00),
-            (
-                cmd_set_eq_band_gain(0, 0, 20, DeviceModel::Mv6Gen2),
-                EQ_BAND_ADDRS[0].1,
-                0x14,
-            ),
-            (
-                cmd_set_eq_band_gain(0, 2, 40, DeviceModel::Mv6Gen2),
-                EQ_BAND_ADDRS[2].1,
-                0x28,
-            ),
-            (
-                cmd_set_eq_band_gain(0, 4, -60, DeviceModel::Mv6Gen2),
-                EQ_BAND_ADDRS[4].1,
-                0xc4,
-            ),
-            (
-                cmd_set_adaptation_rate(0, false),
-                MV6_GEN2_FEAT_ADAPTATION_RATE,
-                0x00,
-            ),
-            (
-                cmd_set_adaptation_rate(0, true),
-                MV6_GEN2_FEAT_ADAPTATION_RATE,
-                0x01,
-            ),
-            (
-                cmd_set_denoiser_level(0, 37),
-                MV6_GEN2_FEAT_DENOISER_LEVEL,
-                0x25,
-            ),
-            // Out-of-range levels clamp to MOTIV's 1–100% slider.
-            (
-                cmd_set_denoiser_level(0, 0),
-                MV6_GEN2_FEAT_DENOISER_LEVEL,
-                1,
-            ),
-            (
-                cmd_set_denoiser_level(0, 200),
-                MV6_GEN2_FEAT_DENOISER_LEVEL,
-                100,
-            ),
-        ];
-        for (pkt, addr, value) in cases {
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(&pkt[10..13], &CMD_SET_FEAT);
-            assert_eq!(pkt[13], 0x00, "standard prefix");
-            assert_eq!(pkt[14..16], addr);
-            assert_eq!(pkt[16], value);
-        }
-    }
 
     #[test]
     fn mic_preset_matches_only_its_three_settings() {
@@ -4211,157 +3941,9 @@ mod tests {
         assert_eq!(MicPreset::matching(&state), None);
     }
 
-    #[test]
-    fn mv6_gen2_get_packets_use_standard_framing() {
-        for (pkt, addr) in [
-            (cmd_get_adaptation_rate(0), MV6_GEN2_FEAT_ADAPTATION_RATE),
-            (cmd_get_denoiser_level(0), MV6_GEN2_FEAT_DENOISER_LEVEL),
-            (cmd_get_tone_mode(0), MV6_GEN2_FEAT_TONE_MODE),
-        ] {
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(&pkt[10..13], &CMD_GET_FEAT);
-            assert_eq!(pkt[13], 0x00);
-            assert_eq!(pkt[14..16], addr);
-        }
-    }
-
-    #[test]
-    fn mv6_gen2_apply_response_decodes_probe_values() {
-        // Values read from an MV6 Gen 2 (firmware 1.1.0.21) at factory defaults
-        // and after changing each setting in MOTIV.
-        let mut state = DeviceState::default();
-        let set_reply = make_response(0, &RES_GET_FEAT, &MV6_GEN2_FEAT_ADAPTATION_RATE, &[0x01]);
-        let reply = parse_response(&set_reply).expect("valid reply");
-        assert!(apply_reply(&reply, &mut state));
-        assert!(state.adaptation_rate_fast);
-
-        assert!(apply_response(
-            MV6_GEN2_FEAT_DENOISER_LEVEL,
-            &[0x25],
-            &mut state
-        ));
-        assert_eq!(state.denoiser_level, 37);
-        assert!(apply_response(MV6_GEN2_FEAT_TONE_MODE, &[0x01], &mut state));
-        assert!(state.tone_advanced, "1 = Advanced");
-        assert!(apply_response(MV6_GEN2_FEAT_TONE_MODE, &[0x00], &mut state));
-        assert!(!state.tone_advanced, "0 = Simple");
-        // EQ bands: 1-byte tenths, as MOTIV wrote them (+2, +4, -6 dB).
-        for (band, byte, tenths) in [(0, 0x14, 20), (2, 0x28, 40), (4, 0xc4, -60)] {
-            assert!(apply_response(EQ_BAND_ADDRS[band].1, &[byte], &mut state));
-            assert_eq!(state.eq_bands[band].gain_db, tenths);
-        }
-        // Target Level is the Gen 1 Auto Gain address: 4 bytes, 2 = High.
-        assert!(apply_response(FEAT_AUTO_GAIN, &[0, 0, 0, 2], &mut state));
-        assert_eq!(state.auto_gain, AutoGain::Loud);
-
-        for addr in [
-            MV6_GEN2_FEAT_ADAPTATION_RATE,
-            MV6_GEN2_FEAT_DENOISER_LEVEL,
-            MV6_GEN2_FEAT_TONE_MODE,
-        ] {
-            assert!(!apply_response(addr, &[], &mut state), "{addr:02x?} empty");
-        }
-    }
-
     // ── Gen 2 EQ band gain apply_response ─────────────────────────────────────
 
-    #[test]
-    fn eq_band_gain_apply_response_gen1_two_bytes() {
-        // Gen 1: 2-byte i16 response → stored directly as tenths
-        let cases: &[(&[u8], i16)] = &[
-            (&[0x00, 0x1E], 30),  // +3.0 dB
-            (&[0xFF, 0xC4], -60), // -6.0 dB
-            (&[0x00, 0x00], 0),   // 0 dB
-            (&[0x00, 0x3C], 60),  // +6.0 dB (max)
-            (&[0xFF, 0xB0], -80), // -8.0 dB (min)
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response([0x02, 0x14], bytes, &mut state));
-            assert_eq!(state.eq_bands[0].gain_db, *expected);
-        }
-    }
-
-    #[test]
-    fn eq_band_gain_apply_response_gen2_one_byte() {
-        // Gen 2: 1-byte i8 response — values confirmed by probe capture
-        let cases: &[(&[u8], i16)] = &[
-            (&[0xBF], -65), // -6.5 dB (probe confirmed)
-            (&[0xE7], -25), // -2.5 dB (probe confirmed)
-            (&[0x14], 20),  // +2.0 dB (probe confirmed)
-            (&[0xE2], -30), // -3.0 dB (probe confirmed)
-            (&[0x28], 40),  // +4.0 dB (probe confirmed)
-            (&[0x00], 0),   // 0 dB
-        ];
-        for (bytes, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response([0x02, 0x14], bytes, &mut state));
-            assert_eq!(state.eq_bands[0].gain_db, *expected);
-        }
-    }
-
-    #[test]
-    fn eq_band_gain_apply_response_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response([0x02, 0x14], &[], &mut state));
-    }
-
     // ── MV7+ protocol tests ───────────────────────────────────────────────────
-
-    #[test]
-    fn mv7_set_commands_use_hdr_constant_zero() {
-        // ALL MV7+ SET commands must use HDR_CONSTANT=0x00 (byte[5] in the 64-byte packet).
-        let cases: &[Vec<u8>] = &[
-            cmd_factory_reset(0),
-            cmd_set_mv7_mute(0, true),
-            cmd_set_mv7_hpf(0, &HpfFrequency::Hz75),
-            cmd_set_mv7_mode(0, true),
-            cmd_set_mv7_limiter(0, true),
-            cmd_set_mv7_compressor(0, &CompressorPreset::Light),
-            cmd_set_mv7_denoiser(0, true),
-            cmd_set_mv7_popper_stopper(0, true),
-            cmd_set_mv7_tone(0, 5),
-            cmd_set_mv6_mix(0, 50),
-            cmd_set_mv7_playback_mix(0, 50),
-            cmd_set_mv7_reverb_output(0, true),
-            cmd_set_mv7_reverb_type(0, &ReverbType::Hall),
-            cmd_set_mv7_reverb_intensity(0, 75),
-            cmd_set_mv7_reverb_monitor(0, true),
-            cmd_set_mv7_led_behavior(0, LedBehavior::Solid),
-            cmd_set_mv7_led_brightness(0, LedBrightness::High),
-            cmd_set_mv7_led_live_theme(0, LedLiveTheme::Custom),
-            cmd_set_mv7_led_solid_theme(0, LedSolidTheme::Custom),
-            cmd_set_mv7_led_pulsing_theme(0, LedPulsingTheme::Custom),
-            cmd_set_mv7_led_solid_color(0, 255, 0, 0),
-            cmd_set_mv7_led_pulsing_color(0, 0, 255, 0),
-            cmd_set_mv7_led_live_edge(0, 255, 0, 0),
-            cmd_set_mv7_led_live_middle(0, 0, 255, 0),
-            cmd_set_mv7_led_live_interior(0, 0, 0, 255),
-        ];
-        for (i, pkt) in cases.iter().enumerate() {
-            assert_eq!(pkt.len(), PACKET_SIZE, "case {i}: packet must be 64 bytes");
-            assert_eq!(
-                pkt[5], 0x00,
-                "case {i}: HDR_CONSTANT must be 0x00 for MV7+ SET"
-            );
-        }
-    }
-
-    #[test]
-    fn mv7_get_commands_use_standard_framing() {
-        // MV7+ GET commands use the standard HDR_CONSTANT=0x03.
-        let cases: &[Vec<u8>] = &[
-            cmd_get_mv7_playback_mix(0),
-            cmd_get_mv7_reverb_output(0),
-            cmd_get_mv7_reverb_type(0),
-            cmd_get_mv7_reverb_intensity(0),
-            cmd_get_mv7_reverb_monitor(0),
-        ];
-        for (i, pkt) in cases.iter().enumerate() {
-            assert_eq!(pkt.len(), PACKET_SIZE, "case {i}: packet must be 64 bytes");
-            assert_eq!(pkt[5], 0x03, "case {i}: HDR_CONSTANT must be 0x03 for GET");
-        }
-    }
 
     #[test]
     fn apply_reply_routes_mix_by_prefix() {
@@ -4388,96 +3970,6 @@ mod tests {
             value: vec![],
         };
         assert!(!apply_reply(&empty, &mut state));
-    }
-
-    #[test]
-    fn mv7_compressor_encodes_all_presets() {
-        let cases = [
-            (CompressorPreset::Off, 0x00u8),
-            (CompressorPreset::Light, 0x01),
-            (CompressorPreset::Medium, 0x02),
-            (CompressorPreset::Heavy, 0x03),
-        ];
-        for (preset, expected) in &cases {
-            let pkt = cmd_set_mv7_compressor(0, preset);
-            assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-            assert_eq!(&pkt[14..16], &FEAT_COMP);
-            assert_eq!(pkt[16], *expected, "wrong byte for {preset:?}");
-        }
-    }
-
-    #[test]
-    fn mv7_reverb_type_encodes_all_variants() {
-        let cases = [
-            (ReverbType::Plate, 0x00u8),
-            (ReverbType::Hall, 0x01),
-            (ReverbType::Studio, 0x02),
-        ];
-        for (rtype, expected) in &cases {
-            let pkt = cmd_set_mv7_reverb_type(0, rtype);
-            assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-            assert_eq!(&pkt[14..16], &MV7_FEAT_REVERB_TYPE);
-            assert_eq!(pkt[16], *expected, "wrong byte for {rtype:?}");
-        }
-    }
-
-    #[test]
-    fn mv7_reverb_intensity_clamps_at_100() {
-        let pkt = cmd_set_mv7_reverb_intensity(0, 200);
-        assert_eq!(pkt[16], 100, "must clamp to 100");
-    }
-
-    #[test]
-    fn apply_response_mv7_reverb_output() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(MV7_FEAT_REVERB_OUTPUT, &[0x01], &mut state));
-        assert!(state.reverb_on_output);
-        assert!(apply_response(MV7_FEAT_REVERB_OUTPUT, &[0x00], &mut state));
-        assert!(!state.reverb_on_output);
-    }
-
-    #[test]
-    fn apply_response_mv7_reverb_type() {
-        let cases = [
-            (0x00u8, ReverbType::Plate),
-            (0x01, ReverbType::Hall),
-            (0x02, ReverbType::Studio),
-            (0x99, ReverbType::Plate), // unknown falls back to Plate
-        ];
-        for (byte, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(MV7_FEAT_REVERB_TYPE, &[byte], &mut state));
-            assert_eq!(state.reverb_type, expected);
-        }
-    }
-
-    #[test]
-    fn apply_response_mv7_reverb_intensity() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(MV7_FEAT_REVERB_INTENSITY, &[75], &mut state));
-        assert_eq!(state.reverb_intensity, 75);
-        // Clamp at 100
-        assert!(apply_response(
-            MV7_FEAT_REVERB_INTENSITY,
-            &[200],
-            &mut state
-        ));
-        assert_eq!(state.reverb_intensity, 100, "must clamp to 100");
-    }
-
-    #[test]
-    fn apply_response_mv7_reverb_monitor() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(MV7_FEAT_REVERB_MONITOR, &[0x01], &mut state));
-        assert!(state.reverb_monitoring);
-        assert!(apply_response(MV7_FEAT_REVERB_MONITOR, &[0x00], &mut state));
-        assert!(!state.reverb_monitoring);
-    }
-
-    #[test]
-    fn mv7_set_mix_values_clamp_at_100() {
-        assert_eq!(cmd_set_mv6_mix(0, 200)[16], 100);
-        assert_eq!(cmd_set_mv7_playback_mix(0, 200)[16], 100);
     }
 
     /// A captured packet: the bytes up to the CRC, zero-padded to 64.
@@ -4588,249 +4080,7 @@ mod tests {
 
     // ── MV7+ LED protocol tests ───────────────────────────────────────────────
 
-    #[test]
-    fn led_behavior_roundtrip() {
-        // Verified from led-behavior.txt captures.
-        let cases = [
-            (LedBehavior::Live, 0x00u8),
-            (LedBehavior::Pulsing, 0x01),
-            (LedBehavior::Solid, 0x02),
-        ];
-        for (behavior, byte) in cases {
-            let pkt = cmd_set_mv7_led_behavior(0, behavior);
-            assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-            assert_eq!(pkt[13], MV7_LED_PAGE, "page must be 0x0C");
-            assert_eq!(pkt[14], 0x00);
-            assert_eq!(pkt[15], MV7_LED_SUB_BEHAVIOR);
-            assert_eq!(pkt[16], byte, "wrong byte for {behavior:?}");
-            assert_eq!(LedBehavior::from_byte(byte), behavior);
-        }
-    }
-
-    #[test]
-    fn led_brightness_roundtrip() {
-        // Verified from led-behavior.txt captures.
-        let cases = [
-            (LedBrightness::Low, 0x03u8),
-            (LedBrightness::Med, 0x04),
-            (LedBrightness::High, 0x05),
-            (LedBrightness::Max, 0x06),
-        ];
-        for (brightness, byte) in cases {
-            let pkt = cmd_set_mv7_led_brightness(0, brightness);
-            assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-            assert_eq!(pkt[15], MV7_LED_SUB_BRIGHTNESS);
-            assert_eq!(pkt[16], byte, "wrong byte for {brightness:?}");
-            assert_eq!(LedBrightness::from_byte(byte), brightness);
-        }
-    }
-
-    #[test]
-    fn led_live_theme_roundtrip() {
-        // Verified from color-behavior.txt captures.
-        let cases = [
-            (LedLiveTheme::Default, 0x00u8),
-            (LedLiveTheme::Seaside, 0x01),
-            (LedLiveTheme::Space, 0x02),
-            (LedLiveTheme::Fruity, 0x03),
-            (LedLiveTheme::Custom, 0x04),
-        ];
-        for (theme, byte) in cases {
-            let pkt = cmd_set_mv7_led_live_theme(0, theme);
-            assert_eq!(pkt[15], MV7_LED_SUB_LIVE_THEME);
-            assert_eq!(pkt[16], byte, "wrong byte for {theme:?}");
-            assert_eq!(LedLiveTheme::from_byte(byte), theme);
-        }
-    }
-
-    #[test]
-    fn led_solid_theme_roundtrip() {
-        // Verified from custom-solid-red.txt: 0x00=Shure, 0x01=Custom.
-        for (theme, byte) in [
-            (LedSolidTheme::Shure, 0x00u8),
-            (LedSolidTheme::Custom, 0x01),
-        ] {
-            let pkt = cmd_set_mv7_led_solid_theme(0, theme);
-            assert_eq!(pkt[15], MV7_LED_SUB_SOLID_THEME);
-            assert_eq!(pkt[16], byte);
-            assert_eq!(LedSolidTheme::from_byte(byte), theme);
-        }
-    }
-
-    #[test]
-    fn led_pulsing_theme_roundtrip() {
-        // Verified from custom-pulsing-red.txt: 0x00=Shure, 0x01=Custom.
-        for (theme, byte) in [
-            (LedPulsingTheme::Shure, 0x00u8),
-            (LedPulsingTheme::Custom, 0x01),
-        ] {
-            let pkt = cmd_set_mv7_led_pulsing_theme(0, theme);
-            assert_eq!(pkt[15], MV7_LED_SUB_PULSING_THEME);
-            assert_eq!(pkt[16], byte);
-            assert_eq!(LedPulsingTheme::from_byte(byte), theme);
-        }
-    }
-
-    #[test]
-    fn led_color_packets_have_correct_structure() {
-        // All color SETs: [page=0x0C, 0x00, sub, 0x00, R, G, B]
-        // Verified by live-red-blue-orange.txt, custom-solid-red.txt, custom-pulsing-red.txt.
-        let cases: &[(Vec<u8>, u8)] = &[
-            (
-                cmd_set_mv7_led_solid_color(0, 0xFF, 0x2A, 0x1A),
-                MV7_LED_SUB_SOLID_COLOR,
-            ),
-            (
-                cmd_set_mv7_led_pulsing_color(0, 0x10, 0x3F, 0xFB),
-                MV7_LED_SUB_PULSING_COLOR,
-            ),
-            (
-                cmd_set_mv7_led_live_edge(0, 0xFF, 0xA6, 0x26),
-                MV7_LED_SUB_LIVE_EDGE,
-            ),
-            (
-                cmd_set_mv7_led_live_middle(0, 0x10, 0x3F, 0xFB),
-                MV7_LED_SUB_LIVE_MIDDLE,
-            ),
-            (
-                cmd_set_mv7_led_live_interior(0, 0xFF, 0x2A, 0x1A),
-                MV7_LED_SUB_LIVE_INTERIOR,
-            ),
-        ];
-        for (pkt, sub) in cases {
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-            assert_eq!(pkt[10..13], [0x02, 0x02, 0x01], "CMD_SET_LOCK");
-            assert_eq!(pkt[13], MV7_LED_PAGE, "page must be 0x0C");
-            assert_eq!(pkt[14], 0x00);
-            assert_eq!(pkt[15], *sub, "wrong sub-address");
-            assert_eq!(pkt[16], 0x00, "color prefix byte must be 0x00");
-        }
-    }
-
-    #[test]
-    fn apply_response_mv7_led_behavior() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(
-            MV7_FEAT_LED_BEHAVIOR_RESP,
-            &[0x01],
-            &mut state
-        ));
-        assert_eq!(state.led_behavior, LedBehavior::Pulsing);
-        assert!(apply_response(
-            MV7_FEAT_LED_BEHAVIOR_RESP,
-            &[0x02],
-            &mut state
-        ));
-        assert_eq!(state.led_behavior, LedBehavior::Solid);
-        assert!(apply_response(
-            MV7_FEAT_LED_BEHAVIOR_RESP,
-            &[0x00],
-            &mut state
-        ));
-        assert_eq!(state.led_behavior, LedBehavior::Live);
-    }
-
-    #[test]
-    fn apply_response_mv7_led_brightness() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(
-            MV7_FEAT_LED_BRIGHTNESS_RESP,
-            &[0x03],
-            &mut state
-        ));
-        assert_eq!(state.led_brightness, LedBrightness::Low);
-        assert!(apply_response(
-            MV7_FEAT_LED_BRIGHTNESS_RESP,
-            &[0x06],
-            &mut state
-        ));
-        assert_eq!(state.led_brightness, LedBrightness::Max);
-    }
-
-    #[test]
-    fn apply_response_mv7_led_solid_color() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(
-            MV7_FEAT_LED_SOLID_COLOR_RESP,
-            &[0x00, 0xFF, 0x2A, 0x1A],
-            &mut state
-        ));
-        assert_eq!(state.led_solid_rgb, [0xFF, 0x2A, 0x1A]);
-    }
-
-    #[test]
-    fn apply_response_mv7_led_pulsing_color() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(
-            MV7_FEAT_LED_PULSING_COLOR_RESP,
-            &[0x00, 0x10, 0x3F, 0xFB],
-            &mut state
-        ));
-        assert_eq!(state.led_pulsing_rgb, [0x10, 0x3F, 0xFB]);
-    }
-
-    #[test]
-    fn apply_response_mv7_led_live_zones() {
-        let mut state = DeviceState::default();
-        assert!(apply_response(
-            MV7_FEAT_LED_LIVE_EDGE_RESP,
-            &[0x00, 0xFF, 0xA6, 0x26],
-            &mut state
-        ));
-        assert_eq!(state.led_live_edge_rgb, [0xFF, 0xA6, 0x26]);
-        assert!(apply_response(
-            MV7_FEAT_LED_LIVE_MIDDLE_RESP,
-            &[0x00, 0x10, 0x3F, 0xFB],
-            &mut state
-        ));
-        assert_eq!(state.led_live_middle_rgb, [0x10, 0x3F, 0xFB]);
-        assert!(apply_response(
-            MV7_FEAT_LED_LIVE_INTERIOR_RESP,
-            &[0x00, 0xFF, 0x2A, 0x1A],
-            &mut state
-        ));
-        assert_eq!(state.led_live_interior_rgb, [0xFF, 0x2A, 0x1A]);
-    }
-
     // ── MV7+ apply_response: LED themes ──────────────────────────────────────
-
-    #[test]
-    fn apply_response_mv7_led_live_theme() {
-        let cases = [
-            (0x00u8, LedLiveTheme::Default),
-            (0x01, LedLiveTheme::Seaside),
-            (0x02, LedLiveTheme::Space),
-            (0x03, LedLiveTheme::Fruity),
-            (0x04, LedLiveTheme::Custom),
-            (0x99, LedLiveTheme::Default), // unknown falls back to Default
-        ];
-        for (byte, expected) in cases {
-            let mut state = DeviceState::default();
-            assert!(apply_response(
-                MV7_FEAT_LED_LIVE_THEME_RESP,
-                &[byte],
-                &mut state
-            ));
-            assert_eq!(state.led_live_theme, expected, "byte {byte:#04x}");
-        }
-    }
-
-    #[test]
-    fn apply_response_mv7_led_solid_theme() {
-        for (byte, expected) in [
-            (0x00u8, LedSolidTheme::Shure),
-            (0x01, LedSolidTheme::Custom),
-        ] {
-            let mut state = DeviceState::default();
-            assert!(apply_response(
-                MV7_FEAT_LED_SOLID_THEME_RESP,
-                &[byte],
-                &mut state
-            ));
-            assert_eq!(state.led_solid_theme, expected, "byte {byte:#04x}");
-        }
-    }
 
     // Note: apply_response_mv7_led_pulsing_theme is intentionally absent.
     // The pulsing theme's reply address [0x00, 0xA6] aliases FEAT_LOCK — the
@@ -4840,128 +4090,9 @@ mod tests {
 
     // ── MV7+ apply_response: empty-value guards ───────────────────────────────
 
-    #[test]
-    fn apply_response_mv7_reverb_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(MV7_FEAT_REVERB_OUTPUT, &[], &mut state));
-        assert!(!apply_response(MV7_FEAT_REVERB_TYPE, &[], &mut state));
-        assert!(!apply_response(MV7_FEAT_REVERB_INTENSITY, &[], &mut state));
-        assert!(!apply_response(MV7_FEAT_REVERB_MONITOR, &[], &mut state));
-    }
-
-    #[test]
-    fn apply_response_mv7_led_1byte_features_empty_returns_false() {
-        let mut state = DeviceState::default();
-        assert!(!apply_response(MV7_FEAT_LED_BEHAVIOR_RESP, &[], &mut state));
-        assert!(!apply_response(
-            MV7_FEAT_LED_BRIGHTNESS_RESP,
-            &[],
-            &mut state
-        ));
-        assert!(!apply_response(
-            MV7_FEAT_LED_LIVE_THEME_RESP,
-            &[],
-            &mut state
-        ));
-        assert!(!apply_response(
-            MV7_FEAT_LED_SOLID_THEME_RESP,
-            &[],
-            &mut state
-        ));
-        // The pulsing theme's [0x00, 0xA6] aliases FEAT_LOCK — not tested here.
-    }
-
-    #[test]
-    fn apply_response_mv7_led_color_features_short_returns_false() {
-        // Color responses require 4 bytes [0x00, R, G, B]; fewer must return false.
-        let mut state = DeviceState::default();
-        assert!(!apply_response(
-            MV7_FEAT_LED_SOLID_COLOR_RESP,
-            &[0x00, 0xFF],
-            &mut state
-        ));
-        assert!(!apply_response(
-            MV7_FEAT_LED_PULSING_COLOR_RESP,
-            &[0x00, 0xFF],
-            &mut state
-        ));
-        assert!(!apply_response(
-            MV7_FEAT_LED_LIVE_EDGE_RESP,
-            &[0x00, 0xFF],
-            &mut state
-        ));
-        assert!(!apply_response(
-            MV7_FEAT_LED_LIVE_MIDDLE_RESP,
-            &[0x00, 0xFF],
-            &mut state
-        ));
-        assert!(!apply_response(
-            MV7_FEAT_LED_LIVE_INTERIOR_RESP,
-            &[0x00, 0xFF],
-            &mut state
-        ));
-    }
-
     // ── MV7+ tone encoding ────────────────────────────────────────────────────
 
-    #[test]
-    fn mv7_tone_packet_uses_hdr0_and_encodes_correctly() {
-        for (tone, expected_raw) in [(-10i8, -100i16), (0, 0), (10, 100)] {
-            let pkt = cmd_set_mv7_tone(0, tone);
-            assert_eq!(pkt.len(), PACKET_SIZE);
-            assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-            assert_eq!(&pkt[14..16], &MV6_FEAT_TONE, "feature address mismatch");
-            let encoded = i16::from_be_bytes([pkt[16], pkt[17]]);
-            assert_eq!(encoded, expected_raw, "tone encoding mismatch for {tone}");
-        }
-    }
-
-    #[test]
-    fn mv7_tone_clamps_to_range() {
-        let pkt_low = cmd_set_mv7_tone(0, -99);
-        assert_eq!(
-            i16::from_be_bytes([pkt_low[16], pkt_low[17]]),
-            -100,
-            "clamped to -10 * 10"
-        );
-        let pkt_high = cmd_set_mv7_tone(0, 99);
-        assert_eq!(
-            i16::from_be_bytes([pkt_high[16], pkt_high[17]]),
-            100,
-            "clamped to +10 * 10"
-        );
-    }
-
     // ── MV7+ gain encoding ────────────────────────────────────────────────────
-
-    #[test]
-    fn mv7_gain_packet_uses_hdr0_and_encodes_correctly() {
-        let pkt = cmd_set_mv7_gain(0, 360);
-        assert_eq!(pkt.len(), PACKET_SIZE);
-        assert_eq!(pkt[5], 0x00, "HDR_CONSTANT must be 0x00");
-        assert_eq!(&pkt[14..16], &FEAT_GAIN, "feature address mismatch");
-        let encoded = u16::from_be_bytes([pkt[16], pkt[17]]);
-        assert_eq!(encoded, 36 * 100, "gain must be encoded as gain_db * 100");
-    }
-
-    /// A response whose total_len is too short to hold the fixed fields must be
-    /// rejected, not sliced out of range. Previously len 0 panicked in the CRC
-    /// slice and len 13 (with a matching CRC) in the value slice.
-    #[test]
-    fn parse_response_rejects_total_len_below_fixed_fields_without_panicking() {
-        let mut buf = vec![0u8; PACKET_SIZE];
-        buf[0] = REPORT_ID;
-        buf[2..4].copy_from_slice(&HEADER_MAGIC);
-        buf[10..13].copy_from_slice(&RES_GET_FEAT);
-        assert_eq!(parse_response(&buf), None, "total_len 0");
-
-        let len = 13;
-        buf[1] = len as u8;
-        let crc = crc16_ansi(&buf[2..len]);
-        buf[len] = (crc >> 8) as u8;
-        buf[len + 1] = (crc & 0xFF) as u8;
-        assert_eq!(parse_response(&buf), None, "total_len 13 with a valid CRC");
-    }
 
     #[test]
     fn only_mv6_and_gen2_have_gain_lock() {

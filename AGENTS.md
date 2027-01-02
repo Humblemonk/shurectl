@@ -27,9 +27,8 @@ with `--all-targets --features probe,qa` (without them clippy skips `shurectl-pr
 the `--qa` harness), then `cargo fmt --check`, `cargo test` and the end-to-end scenarios;
 any warning fails it, test code included. Change the gate in the script, not in docs or CI.
 
-- CI also runs jscpd (budget 3% in `.github/linters/.jscpd.json`, 1.6% on 2026-11-09):
-  `npx jscpd -c .github/linters/.jscpd.json .`. Fix duplication by extending a shared
-  helper; don't raise the threshold.
+- CI also runs jscpd (budget 3%, 1.6% on 2026-11-09): `npx jscpd -c .github/linters/.jscpd.json .`.
+  Fix duplication by extending a shared helper; don't raise the threshold.
 
 ## Architecture
 
@@ -148,11 +147,9 @@ helpers, status wording) and the steps to take before adding anything model-spec
 
 ## Rust Rules
 
-- No `unwrap()`/`expect()` in production paths; no `panic!()` outside tests; no
-  `todo!()`/`unimplemented!()` in final code
-- No `println!()` once the TUI runs: `eprintln!()` only at startup, and the TUI status bar
-  after that. The one-shot commands (`--list` and those in `cli.rs`) and `shurectl-probe`
-  print results to stdout so scripts can read them
+- No `unwrap()`/`expect()` in production, `panic!()` outside tests, or `todo!()`/`unimplemented!()`
+- No `println!()` once the TUI runs: `eprintln!()` only at startup, then the status bar. One-shot
+  commands (`--list`, `cli.rs`) and `shurectl-probe` print results to stdout for scripts
 - `anyhow::Result<T>` for all fallible functions
 - Prefer borrowing; justify every `.clone()`
 - Exhaustive match arms; no wildcard `_` that silently swallows variants. Check models with
@@ -160,8 +157,7 @@ helpers, status wording) and the steps to take before adding anything model-spec
   beside a model name, which a new model slips past
 - Meaningful names (`gain_db` not `g`); delete replaced code, no versioned function names
 - Validate packet arguments before encoding (clamp, don't panic)
-- `ratatui`: use `Frame::render_widget()`, not direct buffer writes. `crossterm`: handle
-  `KeyEventKind::Press` only
+- `ratatui`: `Frame::render_widget()`, no buffer writes. `crossterm`: `KeyEventKind::Press` only
 
 ## Testing
 
@@ -174,18 +170,20 @@ helpers, status wording) and the steps to take before adding anything model-spec
 | `ui.rs` rendering changes | `renders_match_golden` must pass unchanged for a refactor. For an intended change, rerun with `UPDATE_GOLDEN=1` and check the listed screens in `--demo`. `every_screen_fits_the_min_size` fails when a screen no longer fits 80×24 (`MIN_SIZE`), or a focus hint is cut mid-word instead of going through `with_hint()` |
 | Preset save or load changes (`presets.rs`, `apply_binary_preset()`, `load_mv7_preset()`) | `preset_loads_match_golden` loads every preset source on every model, checks its rules (see the test) and compares the SETs with `tests/fixtures/preset-loads.golden`. For an intended change, rerun with `UPDATE_GOLDEN=1` and read the diff |
 | One-shot commands (`cli.rs`) | A unit test in `cli.rs` against the fake device: what is sent, and what is refused with which reason |
-| Argument parsing in `main()` (clap) | No tests. `pty_smoke` in `tests/e2e.rs` only starts the real TUI and quits it |
+| Argument parsing in `main()` (clap) | No new tests. `cli_parses_mute_status_and_preset_slot` stays, as nothing else notices a slot outside 1–4 or a preset combined with a mute being accepted. `pty_smoke` in `tests/e2e.rs` only starts the real TUI and quits it |
 
 Performance is not a concern (~100 ms input-driven tick); benchmark only a bottleneck found.
 
 ## Review
 
+Read `.claude/known-issues.md` first: findings already looked at and left on purpose. Don't
+report them again without new evidence, and add one there when the maintainer leaves it.
+
 The verification gate and CI already cover clippy, fmt, tests, the end-to-end scenarios and
 jscpd; don't report what they catch. `renders_match_golden` proves a `ui.rs` change is
 invisible when its golden file is unchanged; a changed golden file lists the screens to look at.
 
-**Severity.** Label each finding and lead with P0 and P1. When there are none, say so
-rather than promoting a lower one.
+**Severity.** Label each finding, P0 and P1 first. With none, say so; don't promote a lower one.
 
 - **P0**: harms hardware, ears or privacy: 48V switched on without the user asking (ribbon
   mics), a gain or level jump from a write based on default or stale state (the 36 dB default
@@ -208,27 +206,31 @@ rather than promoting a lower one.
   can shift every later GET by one packet (481dc76, 2.10.0). Replies route by address; the
   prefix byte routes only FEAT_MIX 0x03 (Playback Mix; evidence in `.claude/rules/protocol.md`).
   `get_state()` fails unless every required GET got a usable reply, so no writable field is
-  left at its default (36 dB gain). It drains queued input first, `send_get_past_strays()`
+  left at its default (36 dB gain). It waits for the input to go quiet first, `send_get_past_strays()`
   skips reports that can't be the GET's answer (a late reply, or one MOTIV caused), and all
   device I/O takes `ShureDevice::exclusive()`, one shurectl at a time (`.claude/rules/protocol.md`).
   Whether every GET is answered at its own address is unconfirmed, so don't add a general
   address check without captures. `query_as()` with `Need::Optional` is for a GET unchecked
   on that model or missing from some firmware: its field is an `Option` left `None`, so
   nothing shows, saves or writes a default.
-- **Gain Lock**: a locked device ignores gain writes. `apply_binary_preset()` unlocks,
-  writes the gain, then re-locks straight away (835c213 in 2.9.1, 551a5ae in 2.10.0). Don't
-  reorder it.
+- **Gain Lock**: a locked device ignores gain writes. `apply_binary_preset()` unlocks, writes
+  the gain, then re-locks at once (835c213 in 2.9.1, 551a5ae in 2.10.0). Don't reorder it.
 - **New `PresetSlot` field**: files saved before it existed, or on a model without it, must
   not zero the setting on load (73476a4, 2.9.1). A per-model setting is an `Option`, saved
   only in `from_device_state()`'s `match` for models that have it. Check `#[serde(default)]`
   and `apply_to_device_state()`.
 - **Failed writes**: `recover_from_failure()` puts back the key's `before` snapshot only for
   a write that clearly didn't land: `Disconnected` (Mute then OFF, as on every loss:
-  `forget_on_loss()`), the MV7's `Rejected`, or `Busy` (then unread until `r`, a busy mute
+  `forget_on_loss()`), the MV7's `Rejected`, or `Busy` (then unread until `r`, Mute
   OFF). Anything else, `WriteLanded` included, re-reads or marks unread. `step()` writes a
   pending wheel step first, so a snapshot holds only its own change.
 - **Model checks**: a wildcard `_` over `DeviceModel` sent the MV6 Gen 2 the wrong EQ
   encoding (a800e26, 2.9.0). See Rust Rules.
+- **Held keys**: most terminals send a held key's repeats as presses. Enter confirms a prompt only
+  when alone (`ENTER_ALONE_AFTER`); a held arrow's repeats on a level merge behind a slow write
+  (`held_arrow`). A new prompt goes through `prompt_open()`. The picker's last key does nothing
+  until let go (`LoopState::picker_key`), also when the device opened by itself. Time the loop
+  was busy while input waited isn't a pause (`input_waited()`).
 - **Click targets**: `mouse.rs` regions come from drawn rows. Short terminals squash blocks;
   check heights from 24 (`MIN_SIZE`) up to 50 (bc3bb3f, 2.10.0). Below 80×24 only a notice draws.
 - **Colors** (`.claude/rules/ui.md`): `C_*` constants only, no raw `Color::Rgb` (MV7+ LED
@@ -245,13 +247,11 @@ rather than promoting a lower one.
 - `ACK_TIMEOUT_MS` is 15 ms on every model
 - `unsafe` `dup`/`dup2` in `meter.rs` (silences ALSA/JACK probing)
 - `send_if_connected()` succeeding silently in demo mode
-- `firmware.rs` contacting Shure's firmware archive once at every non-demo start of a
-  compared model, with no opt-out and no retry. The request names every compared model, so
-  it says a supported Shure device is connected but not which
+- `firmware.rs` contacting Shure's firmware archive once at every non-demo start of a compared
+  model, with no opt-out or retry. The request names every compared model, not which is connected
 - The MV7 bypassing `send_set()`/`send_get_past_strays()` for its text shell
-- Factory Reset not marking the device disconnected; the presence poll handles the reboot
-- `load_mv7_preset()` reading the mic itself, more than once, instead of trusting the TUI's
-  possibly stale copy
+- Factory Reset marking the settings unread, not the device disconnected: the polls see the reboot
+- `load_mv7_preset()` reading the mic itself, more than once: the TUI's copy may be stale
 - The MV7 Limiter (block `1F`) being read and written though unconfirmed on hardware: its ID
   and values come from Shure's `DSP-Settings-MV7.xml` (via schlarpc/shure-mv7-firmware-re),
   and it stays as is until MV7 users report back

@@ -1,7 +1,7 @@
 {"models":["mv7plus"],"modes":["fake"],"scenario":"mv7plus-refused-mute-button","size":[120,40]}
 {"device": {"refused_get": "MUTE_BUTTON"}}
 {"key": "r"}
-{"expect": {"state": {"mute_btn_disabled": null, "gain_tenths": 240}, "screen_contains": ["Mute Button", "Unknown"], "status": "optional setting", "connected": true}}
+{"expect": {"state": {"mute_btn_disabled": null, "gain_tenths": 240}, "screen_contains": ["Mute Button", "Unknown"], "status": "Couldn't read Mute Button: ", "connected": true}}
 {"key": "Tab", "repeat": 2}
 {"click_on": "Mute Button"}
 {"key": "Enter"}
@@ -13,7 +13,7 @@
 {"key": "Enter"}
 {"expect": {"set": {"feature": "DENOISER", "value": true}, "state": {"denoiser_enabled": true}}}
 {"key": "r"}
-{"expect": {"state": {"denoiser_enabled": true, "mute_btn_disabled": null}, "status": "optional setting"}}
+{"expect": {"state": {"denoiser_enabled": true, "mute_btn_disabled": null}, "status": "Couldn't read Mute Button: "}}
 {"preset_dir": "fixtures/presets-mv7plus"}
 {"click_on": "Presets"}
 {"key": "Down"}

@@ -1,0 +1,13 @@
+{"scenario": "preset-load-that-sent-nothing", "models": ["mvx2u", "mvx2u-gen2", "mv6", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"preset_dir": "fixtures/presets-other-models"}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"key": "Enter"}
+{"expect": {"status": "Loaded \"", "status_is_error": false}}
+{"key": "Enter"}
+{"device": {"fail_after": 0}}
+{"key": "Enter"}
+{"expect": {"connected": false, "status": "Preset may be only partly loaded. Device error: "}}
+{"tick": 4000}
+{"expect": {"connected": true, "status_is_error": false, "status": "Reconnected to "}}

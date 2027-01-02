@@ -1,0 +1,11 @@
+{"scenario": "gain-check-survives-a-refused-wheel-step", "models": ["mvx2u", "mvx2u-gen2", "mv6", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"key": "g"}
+{"tick": 3500}
+{"meter": -18}
+{"tick": 100}
+{"expect": {"screen_contains": ["Time left     7 s", "Loudest yet   -18.0 dBFS"]}}
+{"device": {"monitor_mix": 60}}
+{"wheel": "up", "at": [30, 6]}
+{"expect": {"status": "(changed on the device)", "state": {"gain_tenths": 240}, "screen_contains": ["Time left     7 s", "Loudest yet   -18.0 dBFS"]}}
+{"wheel": "up", "at": [30, 6]}
+{"expect": {"set": {"feature": "GAIN", "value": 250}, "screen_contains": ["Time left     10 s", "Loudest yet   ---"]}}

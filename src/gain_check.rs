@@ -61,6 +61,8 @@ pub struct Listening {
 pub struct Outcome {
     /// The loudest peak, in dBFS × 10; `None` when nothing came in at all.
     pub loudest_x10: Option<i32>,
+    /// The gain it was heard at: the advice is for this one.
+    pub gain_tenths: u16,
     pub advice: Advice,
     /// As [`Listening::own_input`].
     pub own_input: bool,
@@ -121,6 +123,7 @@ impl Listening {
         }
         (elapsed >= Duration::from_secs(CHECK_SECS)).then(|| Outcome {
             loudest_x10: self.loudest_x10,
+            gain_tenths: self.gain_tenths,
             advice: advise(model, self.gain_tenths, self.loudest_x10),
             own_input: self.own_input,
         })

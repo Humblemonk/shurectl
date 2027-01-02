@@ -1,0 +1,12 @@
+{"scenario": "mv7-auto-preset-leaves-limiter-out", "models": ["mv7"], "modes": ["fake"]}
+{"key": "Enter"}
+{"expect": {"status": "Mode → Auto Level"}}
+{"click_on": "Presets"}
+{"key": "s"}
+{"device": {"unanswered_line": "getBlock 1F"}}
+{"key": "r"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "screen_contains": "Matches the device: loading changes nothing.", "screen_not_contains": "may be skipped"}}
+{"key": "Enter"}
+{"expect": {"status": "Loaded \"Preset 1\".", "screen_not_contains": "not loaded"}}

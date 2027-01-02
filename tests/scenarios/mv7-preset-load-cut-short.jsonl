@@ -1,0 +1,19 @@
+{"scenario": "mv7-preset-load-cut-short", "models": ["mv7"], "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"device": {"gain_tenths": 300}}
+{"tick": 1000}
+{"click_on": "Dynamics"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"text_sent": "setBlock 19 00000001"}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"device": {"unanswered_line": "setBlock 19 00000000"}}
+{"key": "Enter"}
+{"expect": {"connected": true, "status_is_error": true, "status": "Preset may be only partly loaded: load it again. Device error: No reply from the MV7", "state": {"gain_tenths": 240, "compressor": "Light"}}}
+{"device": {"unanswered_line": null}}
+{"key": "Enter"}
+{"key": "Enter"}
+{"expect": {"status": "Loaded \"Preset 1\".", "status_is_error": false, "state": {"compressor": "Off"}}}

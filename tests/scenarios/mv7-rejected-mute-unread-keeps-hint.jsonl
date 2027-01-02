@@ -1,0 +1,8 @@
+{"scenario": "mv7-rejected-mute-unread-keeps-hint", "models": ["mv7"], "modes": ["fake"]}
+{"click_on": "Mute:"}
+{"device": {"unanswered_line": "inputGain"}}
+{"key": "r"}
+{"expect": {"status": "press r to retry", "status_is_error": true}}
+{"device": {"refuse_writes": 1}}
+{"key": "Enter"}
+{"expect": {"status": "Settings not read yet — press r to retry. Device error: The MV7 rejected", "status_is_error": true, "state": {"muted": false}}}

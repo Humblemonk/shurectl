@@ -5,14 +5,14 @@ Mvx2u Manual adv=false muted=false locked=false Main band=0 Phantom 06eeb92584cf
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Lock 8d54f17792ed66ac
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Mode 87ddfbab2ec5e4e8
 Mvx2u Manual adv=false muted=false locked=false Main band=0 Mute 7a3d6d1ff084a334
-Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqEnable fdca286bb86e5d08
-Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandSelect b8c08f308026ba8f
-Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandEnable(0) 3df75425bdd2532d
-Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 07f875a749fda010
-Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqEnable 72c30c033c51ce31
-Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 27bcef6910603794
-Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandEnable(2) 5db717a81889a226
-Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqGain(2) 050c71ac344b7ef6
+Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqEnable 7ef52d28ffd53060
+Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandSelect e55a9770535f6247
+Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqBandEnable(0) bebc14ca6c58e405
+Mvx2u Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 0a1d86fbc266fdd8
+Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqEnable 753cbeb97bad91a1
+Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 6e485df0da54b274
+Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqBandEnable(2) 8e47a3657e69a7ee
+Mvx2u Manual adv=false muted=false locked=false Eq band=2 EqGain(2) ab16990bc47a976e
 Mvx2u Manual adv=false muted=false locked=false Dynamics band=0 Limiter 91f222fc1330fd67
 Mvx2u Manual adv=false muted=false locked=false Dynamics band=0 Compressor 58532d8475d15f0d
 Mvx2u Manual adv=false muted=false locked=false Dynamics band=0 Hpf 94af1c4fe4d1055b
@@ -32,14 +32,14 @@ Mvx2u Manual adv=false muted=true locked=true Main band=0 Phantom 1ed7ec8223655e
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Lock 8834a8472f72e940
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Mode 394e889fcb90ee23
 Mvx2u Manual adv=false muted=true locked=true Main band=0 Mute 180eac68a6ac8ac7
-Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable fdca286bb86e5d08
-Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandSelect b8c08f308026ba8f
-Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandEnable(0) 3df75425bdd2532d
-Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 07f875a749fda010
-Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqEnable 72c30c033c51ce31
-Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 27bcef6910603794
-Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandEnable(2) 5db717a81889a226
-Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqGain(2) 050c71ac344b7ef6
+Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqEnable 7ef52d28ffd53060
+Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandSelect e55a9770535f6247
+Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqBandEnable(0) bebc14ca6c58e405
+Mvx2u Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 0a1d86fbc266fdd8
+Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqEnable 753cbeb97bad91a1
+Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 6e485df0da54b274
+Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqBandEnable(2) 8e47a3657e69a7ee
+Mvx2u Manual adv=false muted=true locked=true Eq band=2 EqGain(2) ab16990bc47a976e
 Mvx2u Manual adv=false muted=true locked=true Dynamics band=0 Limiter 91f222fc1330fd67
 Mvx2u Manual adv=false muted=true locked=true Dynamics band=0 Compressor 58532d8475d15f0d
 Mvx2u Manual adv=false muted=true locked=true Dynamics band=0 Hpf 94af1c4fe4d1055b
@@ -90,7 +90,7 @@ Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 62af
 Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetName(3) fc202eac6ed103ed
 Mvx2u Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) 0be9f1bd05c321bc
 Mvx2u Auto adv=false muted=true locked=true Info band=0 DeviceName 22f04d9ceebf7b65
-Mvx2u help fee738716d01d5e0
+Mvx2u help 6e3f8486d62d95df
 Mvx2u never read muted=false 91bce9a5006cb7c1
 Mvx2u never read muted=true db6768bf8215db32
 Mvx2u waiting for device de808eb7d1175bde
@@ -104,8 +104,8 @@ Mvx2u gain check good e5102b286831775e
 Mvx2u gain check at max 5ee16e688b86c81c
 Mvx2u gain check at 0 dB 72919b3dbdd11fd1
 Mvx2u gain check no signal b4b6bc0bab3431f2
-Mvx2u preset load changes 5f4d5df199715ea3
-Mvx2u preset load matches 8a2d306e328561ce
+Mvx2u preset load changes 20375e4267162da6
+Mvx2u preset load matches d217e40bcd2694e8
 Mvx2u firmware update main 334e0b6ff7bac763
 Mvx2u firmware update info 38328d91fd5719fd
 Mvx2u firmware update notice 334e0b6ff7bac763
@@ -117,10 +117,10 @@ Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 PlaybackMix 4359
 Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Phantom 5ca592ed5f1ed7d5
 Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mode 066efcb9857097f5
 Mvx2uGen2 Manual adv=false muted=false locked=false Main band=0 Mute 0bb5a23b996f8651
-Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqBandSelect 677e8a68d4f6a380
-Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 2104a61624909c75
-Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=2 EqBandSelect 5aaf15247d9802cb
-Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=2 EqGain(2) c0ae5b22165565a1
+Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqBandSelect e56c50f3878c6398
+Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=0 EqGain(0) 60caf7dbb6d3ee1d
+Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=2 EqBandSelect c557d00e9d2422fb
+Mvx2uGen2 Manual adv=false muted=false locked=false Eq band=2 EqGain(2) 9766ba2bab41f009
 Mvx2uGen2 Manual adv=false muted=false locked=false Dynamics band=0 Limiter 37f92dfed36f9111
 Mvx2uGen2 Manual adv=false muted=false locked=false Dynamics band=0 Compressor 40256e8be194b521
 Mvx2uGen2 Manual adv=false muted=false locked=false Dynamics band=0 Denoiser 77081898ec6286f9
@@ -144,10 +144,10 @@ Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 PlaybackMix d28289
 Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Phantom 870ada7c7c5acdda
 Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mode d7df44a38eb83982
 Mvx2uGen2 Manual adv=false muted=true locked=true Main band=0 Mute 44351840087d02c6
-Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqBandSelect 677e8a68d4f6a380
-Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 2104a61624909c75
-Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=2 EqBandSelect 5aaf15247d9802cb
-Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=2 EqGain(2) c0ae5b22165565a1
+Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqBandSelect e56c50f3878c6398
+Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=0 EqGain(0) 60caf7dbb6d3ee1d
+Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=2 EqBandSelect c557d00e9d2422fb
+Mvx2uGen2 Manual adv=false muted=true locked=true Eq band=2 EqGain(2) 9766ba2bab41f009
 Mvx2uGen2 Manual adv=false muted=true locked=true Dynamics band=0 Limiter 37f92dfed36f9111
 Mvx2uGen2 Manual adv=false muted=true locked=true Dynamics band=0 Compressor 40256e8be194b521
 Mvx2uGen2 Manual adv=false muted=true locked=true Dynamics band=0 Denoiser 77081898ec6286f9
@@ -201,7 +201,7 @@ Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) d5d
 Mvx2uGen2 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) fa16c19a396c989c
 Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 DeviceName b0b80c72d1995779
 Mvx2uGen2 Auto adv=false muted=true locked=true Info band=0 FactoryReset 4cdb50f6a47d9989
-Mvx2uGen2 help 24e10fabe438cffe
+Mvx2uGen2 help c19e2219a352e2f9
 Mvx2uGen2 never read muted=false 4c87cbaeb5345c1d
 Mvx2uGen2 never read muted=true 7796be5462cb278e
 Mvx2uGen2 waiting for device 7f4ca9bfb7404f82
@@ -215,8 +215,8 @@ Mvx2uGen2 gain check good f1bc568c4d2d6215
 Mvx2uGen2 gain check at max 9242b67002105871
 Mvx2uGen2 gain check at 0 dB 17ded56d10e49604
 Mvx2uGen2 gain check no signal 7ab2f8c1df916f93
-Mvx2uGen2 preset load changes 5ca685a30b847789
-Mvx2uGen2 preset load matches 1a0b8a294848ffe4
+Mvx2uGen2 preset load changes 5210cebdded1ae7e
+Mvx2uGen2 preset load matches 6c0ef162ab1c9da2
 Mvx2uGen2 firmware update main 9f86eda24b5cece7
 Mvx2uGen2 firmware update info 79ccb4097e3af9a7
 Mvx2uGen2 firmware update notice 53699ead058b0ee2
@@ -298,7 +298,7 @@ Mv6 Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 23543a
 Mv6 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) cc5a2183bd26147c
 Mv6 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) 83dd376acabef653
 Mv6 Auto adv=false muted=true locked=true Info band=0 DeviceName cb1f3a400e3d2d47
-Mv6 help f01e23d508b7b7bf
+Mv6 help fd50119023f714d4
 Mv6 never read muted=false 39572d605f2704e4
 Mv6 never read muted=true 1f5eae5d2f84ec29
 Mv6 waiting for device 52e7fcacb4f16265
@@ -373,12 +373,12 @@ Mv6Gen2 Manual adv=true muted=false locked=false Main band=0 PlaybackMix 69df8fc
 Mv6Gen2 Manual adv=true muted=false locked=false Main band=0 MicPreset 736ace5a6f9f038f
 Mv6Gen2 Manual adv=true muted=false locked=false Main band=0 Mode 9bfa4b0206c1c24d
 Mv6Gen2 Manual adv=true muted=false locked=false Main band=0 Mute 4eaf469e1a26286d
-Mv6Gen2 Manual adv=true muted=false locked=false Eq band=0 ToneMode 556ceb7096f08594
-Mv6Gen2 Manual adv=true muted=false locked=false Eq band=0 EqBandSelect 7d0ede709ed5b560
-Mv6Gen2 Manual adv=true muted=false locked=false Eq band=0 EqGain(0) 7e3da5c7439b596f
-Mv6Gen2 Manual adv=true muted=false locked=false Eq band=2 ToneMode 19b6908eb688e29d
-Mv6Gen2 Manual adv=true muted=false locked=false Eq band=2 EqBandSelect 5bfcf12efa6315f3
-Mv6Gen2 Manual adv=true muted=false locked=false Eq band=2 EqGain(2) 3c4a41679a2f9033
+Mv6Gen2 Manual adv=true muted=false locked=false Eq band=0 ToneMode 1926064b5d6f2bcc
+Mv6Gen2 Manual adv=true muted=false locked=false Eq band=0 EqBandSelect 377ee8cb29b74708
+Mv6Gen2 Manual adv=true muted=false locked=false Eq band=0 EqGain(0) c64078abbfee2e47
+Mv6Gen2 Manual adv=true muted=false locked=false Eq band=2 ToneMode e5558d57d5a654cd
+Mv6Gen2 Manual adv=true muted=false locked=false Eq band=2 EqBandSelect b86e73dcdca01c53
+Mv6Gen2 Manual adv=true muted=false locked=false Eq band=2 EqGain(2) 1c89ea9f12e3066b
 Mv6Gen2 Manual adv=true muted=false locked=false Dynamics band=0 Denoiser 71a455e1a401539d
 Mv6Gen2 Manual adv=true muted=false locked=false Dynamics band=0 PopperStopper 7a6378ce19a3ce46
 Mv6Gen2 Manual adv=true muted=false locked=false Dynamics band=0 MuteBtnDisable 5eb596a831a12e14
@@ -401,12 +401,12 @@ Mv6Gen2 Manual adv=true muted=true locked=true Main band=0 PlaybackMix fdfd7ba45
 Mv6Gen2 Manual adv=true muted=true locked=true Main band=0 MicPreset 7e4108b4c793d3da
 Mv6Gen2 Manual adv=true muted=true locked=true Main band=0 Mode dd48b37b4dc6e770
 Mv6Gen2 Manual adv=true muted=true locked=true Main band=0 Mute f561aa002ea5fb3c
-Mv6Gen2 Manual adv=true muted=true locked=true Eq band=0 ToneMode 556ceb7096f08594
-Mv6Gen2 Manual adv=true muted=true locked=true Eq band=0 EqBandSelect 7d0ede709ed5b560
-Mv6Gen2 Manual adv=true muted=true locked=true Eq band=0 EqGain(0) 7e3da5c7439b596f
-Mv6Gen2 Manual adv=true muted=true locked=true Eq band=2 ToneMode 19b6908eb688e29d
-Mv6Gen2 Manual adv=true muted=true locked=true Eq band=2 EqBandSelect 5bfcf12efa6315f3
-Mv6Gen2 Manual adv=true muted=true locked=true Eq band=2 EqGain(2) 3c4a41679a2f9033
+Mv6Gen2 Manual adv=true muted=true locked=true Eq band=0 ToneMode 1926064b5d6f2bcc
+Mv6Gen2 Manual adv=true muted=true locked=true Eq band=0 EqBandSelect 377ee8cb29b74708
+Mv6Gen2 Manual adv=true muted=true locked=true Eq band=0 EqGain(0) c64078abbfee2e47
+Mv6Gen2 Manual adv=true muted=true locked=true Eq band=2 ToneMode e5558d57d5a654cd
+Mv6Gen2 Manual adv=true muted=true locked=true Eq band=2 EqBandSelect b86e73dcdca01c53
+Mv6Gen2 Manual adv=true muted=true locked=true Eq band=2 EqGain(2) 1c89ea9f12e3066b
 Mv6Gen2 Manual adv=true muted=true locked=true Dynamics band=0 Denoiser 71a455e1a401539d
 Mv6Gen2 Manual adv=true muted=true locked=true Dynamics band=0 PopperStopper 7a6378ce19a3ce46
 Mv6Gen2 Manual adv=true muted=true locked=true Dynamics band=0 MuteBtnDisable 5eb596a831a12e14
@@ -474,12 +474,12 @@ Mv6Gen2 Auto adv=true muted=false locked=false Main band=0 AdaptationRate e1b0ca
 Mv6Gen2 Auto adv=true muted=false locked=false Main band=0 MonitorMix 4d91f2454a8c3a52
 Mv6Gen2 Auto adv=true muted=false locked=false Main band=0 PlaybackMix 50e69b59a3ad78a3
 Mv6Gen2 Auto adv=true muted=false locked=false Main band=0 MicPreset e7b7916b8b102f95
-Mv6Gen2 Auto adv=true muted=false locked=false Eq band=0 ToneMode 556ceb7096f08594
-Mv6Gen2 Auto adv=true muted=false locked=false Eq band=0 EqBandSelect 7d0ede709ed5b560
-Mv6Gen2 Auto adv=true muted=false locked=false Eq band=0 EqGain(0) 7e3da5c7439b596f
-Mv6Gen2 Auto adv=true muted=false locked=false Eq band=2 ToneMode 19b6908eb688e29d
-Mv6Gen2 Auto adv=true muted=false locked=false Eq band=2 EqBandSelect 5bfcf12efa6315f3
-Mv6Gen2 Auto adv=true muted=false locked=false Eq band=2 EqGain(2) 3c4a41679a2f9033
+Mv6Gen2 Auto adv=true muted=false locked=false Eq band=0 ToneMode 1926064b5d6f2bcc
+Mv6Gen2 Auto adv=true muted=false locked=false Eq band=0 EqBandSelect 377ee8cb29b74708
+Mv6Gen2 Auto adv=true muted=false locked=false Eq band=0 EqGain(0) c64078abbfee2e47
+Mv6Gen2 Auto adv=true muted=false locked=false Eq band=2 ToneMode e5558d57d5a654cd
+Mv6Gen2 Auto adv=true muted=false locked=false Eq band=2 EqBandSelect b86e73dcdca01c53
+Mv6Gen2 Auto adv=true muted=false locked=false Eq band=2 EqGain(2) 1c89ea9f12e3066b
 Mv6Gen2 Auto adv=true muted=false locked=false Dynamics band=0 Denoiser 71a455e1a401539d
 Mv6Gen2 Auto adv=true muted=false locked=false Dynamics band=0 PopperStopper 7a6378ce19a3ce46
 Mv6Gen2 Auto adv=true muted=false locked=false Dynamics band=0 MuteBtnDisable 5eb596a831a12e14
@@ -501,12 +501,12 @@ Mv6Gen2 Auto adv=true muted=true locked=true Main band=0 AdaptationRate 1ac3f701
 Mv6Gen2 Auto adv=true muted=true locked=true Main band=0 MonitorMix 80b618673a7f9ae9
 Mv6Gen2 Auto adv=true muted=true locked=true Main band=0 PlaybackMix c498befea3d61742
 Mv6Gen2 Auto adv=true muted=true locked=true Main band=0 MicPreset 00ff6dc34de75616
-Mv6Gen2 Auto adv=true muted=true locked=true Eq band=0 ToneMode 556ceb7096f08594
-Mv6Gen2 Auto adv=true muted=true locked=true Eq band=0 EqBandSelect 7d0ede709ed5b560
-Mv6Gen2 Auto adv=true muted=true locked=true Eq band=0 EqGain(0) 7e3da5c7439b596f
-Mv6Gen2 Auto adv=true muted=true locked=true Eq band=2 ToneMode 19b6908eb688e29d
-Mv6Gen2 Auto adv=true muted=true locked=true Eq band=2 EqBandSelect 5bfcf12efa6315f3
-Mv6Gen2 Auto adv=true muted=true locked=true Eq band=2 EqGain(2) 3c4a41679a2f9033
+Mv6Gen2 Auto adv=true muted=true locked=true Eq band=0 ToneMode 1926064b5d6f2bcc
+Mv6Gen2 Auto adv=true muted=true locked=true Eq band=0 EqBandSelect 377ee8cb29b74708
+Mv6Gen2 Auto adv=true muted=true locked=true Eq band=0 EqGain(0) c64078abbfee2e47
+Mv6Gen2 Auto adv=true muted=true locked=true Eq band=2 ToneMode e5558d57d5a654cd
+Mv6Gen2 Auto adv=true muted=true locked=true Eq band=2 EqBandSelect b86e73dcdca01c53
+Mv6Gen2 Auto adv=true muted=true locked=true Eq band=2 EqGain(2) 1c89ea9f12e3066b
 Mv6Gen2 Auto adv=true muted=true locked=true Dynamics band=0 Denoiser 71a455e1a401539d
 Mv6Gen2 Auto adv=true muted=true locked=true Dynamics band=0 PopperStopper 7a6378ce19a3ce46
 Mv6Gen2 Auto adv=true muted=true locked=true Dynamics band=0 MuteBtnDisable 5eb596a831a12e14
@@ -521,7 +521,7 @@ Mv6Gen2 Auto adv=true muted=true locked=true Presets band=0 PresetName(3) 9fbe1c
 Mv6Gen2 Auto adv=true muted=true locked=true Presets band=0 PresetActions(3) d8e1b5e9992089f7
 Mv6Gen2 Auto adv=true muted=true locked=true Info band=0 DeviceName 376026f9a585ad5f
 Mv6Gen2 Auto adv=true muted=true locked=true Info band=0 FactoryReset dc9c830501fe48e7
-Mv6Gen2 help 66c9d12aa3a5ae11
+Mv6Gen2 help f15731ff10ad1c06
 Mv6Gen2 never read muted=false 5e7f994571390570
 Mv6Gen2 never read muted=true 4ecbfb94e272ee65
 Mv6Gen2 waiting for device f751269c75d90ba9
@@ -535,7 +535,7 @@ Mv6Gen2 gain check good 794da7703f929102
 Mv6Gen2 gain check at max 145fc57cabc3b7fa
 Mv6Gen2 gain check at 0 dB 9865aa829deee2ab
 Mv6Gen2 gain check no signal b4c87fd997553888
-Mv6Gen2 preset load changes 71ed9e4a0ad1ad9b
+Mv6Gen2 preset load changes 217d3b828e549dfb
 Mv6Gen2 preset load matches 5feff800cc31b455
 Mv6Gen2 firmware update main 94cdba4492385c9f
 Mv6Gen2 firmware update info 7fa7f8011e85f769
@@ -618,7 +618,7 @@ Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetActions(2) 74d9fd
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetName(3) a061c84edc6ffd40
 Mv7 Auto adv=false muted=true locked=true Presets band=0 PresetActions(3) af5bd7ac08580bdf
 Mv7 Auto adv=false muted=true locked=true Info band=0 FactoryReset ebc4ddbb24ca5e73
-Mv7 help f124fc8f77176435
+Mv7 help ec8628296d7bbd60
 Mv7 never read muted=false d98014bcca8a8a2a
 Mv7 never read muted=true bf6b35c068744eb3
 Mv7 waiting for device 79516ff066f2dcb3
@@ -632,7 +632,7 @@ Mv7 gain check good 26514f102b0ee61b
 Mv7 gain check at max 4f474e8285955551
 Mv7 gain check at 0 dB ea0f16e4e1b3ccca
 Mv7 gain check no signal 8fa9cd90cf4bca9b
-Mv7 preset load changes d14f6bad8ab43a64
+Mv7 preset load changes 7f16eeb01ce3a5b9
 Mv7 preset load matches 19e5cf364eb2e5f9
 Mv7 firmware update main 74c65244a5713a48
 Mv7 firmware update info 4025a15db161fb45
@@ -801,7 +801,7 @@ Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveMiddl
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveInteriorR f5bdb8135a45fe07
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveInteriorG a46f231867671e02
 Mv7Plus Auto adv=false muted=true locked=true Led led=custom band=0 LedLiveInteriorB 050517254731f2cb
-Mv7Plus help 132e6ed23b96ed92
+Mv7Plus help a02d9043ec321501
 Mv7Plus never read muted=false 0ba8877589884fcb
 Mv7Plus never read muted=true a36b98c22cf639b0
 Mv7Plus waiting for device 99154eae4e72de78

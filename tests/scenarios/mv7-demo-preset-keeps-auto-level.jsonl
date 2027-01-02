@@ -1,0 +1,8 @@
+{"scenario": "mv7-demo-preset-keeps-auto-level", "models": ["mv7"], "modes": ["demo"]}
+{"preset_dir": "fixtures/presets-v2.9"}
+{"expect": {"state": {"mode": "Auto"}}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"key": "Enter"}
+{"expect": {"status": "Loaded", "state": {"mode": "Manual", "auto_level_known": true}}}

@@ -6,6 +6,140 @@ have, run `shurectl -V` or open the Info tab.
 
 Releases that need you to do something after upgrading have an **Upgrading** note.
 
+## 2.21.3 — 2027-01-01
+
+A bug-hunt release: resizing the terminal no longer makes shurectl show the device as
+disconnected, a sound system that sends no audio no longer freezes it, the MV7 keeps its Mic
+Position and Tone through Manual mode, and preset files changed while shurectl is open are
+shown before anything overwrites or deletes them.
+
+**Upgrading:** MV7+ presets saved by earlier versions may hold the Shure pulsing theme though
+you never chose it. If loading one changes your theme, choose yours on the LED tab and save the
+preset again.
+
+### Fixed
+
+- Resizing the terminal could make shurectl show a connected device as disconnected, over and
+  over while the size kept changing. Linux, all models.
+- If the sound system listed the mic but sent no audio from it, shurectl froze while starting
+  the level meter, at launch or after `r` or a replug, and couldn't mute or quit. It now keeps
+  working and says the meter is unavailable. Linux, all models.
+- A mute sent while the mic only showed as disconnected kept showing ON after it was unplugged,
+  until shurectl had read it again after a replug, though a replug can unmute it. All models.
+- When `r` or a change such as a gain step failed because another shurectl was using the device,
+  Mute kept showing ON, though the other one might have unmuted the mic. It now shows OFF until
+  it's read, and after such an `r`, changes other than Mute wait for one that works. All models.
+- Right after a Factory Reset, `s` saved the erased settings as a preset, and Mute could still show
+  ON. Saving, loading and changes other than Mute now wait until the device is back, and Mute shows
+  OFF until it's read. MVX2U Gen 2, MV6 Gen 2 and MV7+.
+- A preset saved on an MVX2U after loading one from a mic with a Playback Level kept that level,
+  and set it on the next mic that has one. It's no longer saved there, and ignored in presets
+  that already hold it.
+- The device picker cut off why a device can't be opened, such as "Permission denied", in narrow
+  terminals. It now says that first. All models.
+- Opening a device the picker showed as Busy or "Can't open" kept the old reason on screen, for up
+  to 5 seconds, as if Enter had done nothing. It now says "Opening …". All models.
+- The device picker kept one device's error on screen after you selected another, so a genuine mic
+  could read as "Not a genuine Shure device". All models.
+- Opening a device unplugged since the picker listed it now says to press `r` to rescan, instead of
+  naming a command line option. All models.
+- A preset load that failed partway didn't say so once the device was back. It now says the preset
+  may be only partly loaded, and if that left Gain Lock off, until loading it works. All models.
+- Holding Enter in the device picker carried on into the main screen once the device opened, also
+  when it opened by itself after you plugged it in, and switched Mode and other settings there. It
+  now does nothing until you let go. All models.
+- A key pressed while the picker opened a device, right after resizing the terminal, acted on the
+  main screen with the next key you pressed, and a `q` didn't quit. Linux and macOS, all models.
+- Holding Enter, or pressing it twice quickly, went straight through the question before a Factory
+  Reset and the load box, so a preset that switches 48V on could load unread. Enter now confirms
+  only when pressed on its own. All models.
+- Holding an arrow key on Gain or a monitor level kept moving it after you let go, when the device
+  took longer to answer than the key took to repeat (not yet checked on a slow device). It now
+  stops with the key. All models.
+- MV7+: a preset load followed by `--mode` or `r` could fail to read the settings back, or show a
+  setting such as HPF as Off when it wasn't (not seen on an MV7+, only in a simulation with the
+  delays measured on one). shurectl now waits for the mic's late replies first.
+- MV7: after the Limiter couldn't be read, loading a preset could switch it on and say "Limiter not
+  loaded". The status now says what was loaded.
+- The load box now names a saved setting that may be skipped because it couldn't be read, where it
+  could say that loading changes nothing. MV6, MV7 and MV7+.
+- When the preset folder, or the `shurectl` folder it is in, couldn't be created or opened, all four
+  slots said "Unreadable file" and offered to delete it. They now name the folder. All models.
+- MV7: when the mic refused `--mute on` or `--mute off`, the error said its settings couldn't be read
+  back. It now says the mute is unchanged.
+- Preset cards cut off a long line without a sign in narrow terminals. It now ends in "…". All
+  models.
+- When a setting can't be read, the status bar now names it first, before narrow terminals cut it
+  off, and on the MV7 by its name instead of a command such as `getBlock 1F`. All models.
+- With two mics of the same model connected, the level meter and gain check could listen to the
+  other one, without saying so, when the sound system didn't list the open one's input. All
+  models.
+- Ctrl+D deleted a preset, Ctrl+S saved over one, and Ctrl+L and Ctrl+H changed a value, as if
+  Ctrl weren't held. Letters pressed with Ctrl now do nothing, except Ctrl+C and Ctrl+Q. All
+  models.
+- MV7: switching to Manual and back to Auto Level set Mic Position and Tone back to their
+  defaults, on the screen and on the mic. The ones you last had are now kept (unconfirmed on
+  an MV7). They're still forgotten when shurectl closes in Manual, and when `--mode` switches.
+- MV7: after a start in Manual, where the mic doesn't report Mic Position and Tone, presets and
+  `--json` held Near and Natural whatever the mic had, and loading such a preset on an MVX2U set
+  them there. They're now left out until known. Presets saved before may still hold them.
+- MV7: `--monitor-mix +1` and `+2` did nothing at 0%, as the MV7 stores 1% and 2% as 0%. They now
+  go on to the next level it stores (unconfirmed on an MV7).
+- MV7: a preset or `--monitor-mix` with 1% or 2% said it set that, though the MV7 stores 0%. Both
+  now say 0%.
+- `--json` could print a gain such as 24.3 dB as 24.299999237060547. All models.
+- `--preset` with `--json` printed the mute state from before the load, though switching the mode
+  might change it (not seen on any mic). It now reads it again after a switch. All models but the
+  MV7, which already did.
+- `--mode auto --gain 20` in Manual said the mic is in Auto Level. It now says that `--mode`
+  switches it there. All models.
+- Preset files edited by hand, or saved by another shurectl, while shurectl was open didn't show
+  until a restart, `s` and `d` overwrote or deleted them unseen, and a rename put the old
+  settings back. They're now read again when you open the Presets tab, or press `s`, `d` or
+  Enter on a preset. If one has changed, `s` and `d` show it first and ask you to press again,
+  a rename keeps the file's settings, and renaming a deleted preset doesn't bring it back. If a
+  rename finds a mistake in the file, it leaves the file alone and the card says so. All models.
+- A preset file with a mistake in it, or that couldn't be opened, was only called unreadable.
+  Its card on the Presets tab and the startup warning now say what is wrong and on which line.
+  All models.
+- When saving, renaming or deleting a preset failed, the status didn't say why, such as
+  "Permission denied". It now does. All models.
+- Preset cards said "Manual" before the gain on some models only, listed Mic Position after Tone
+  on the MVX2U, and left out HPF in Auto Level on the MVX2U Gen 2. They now read alike, and a
+  Manual preset starts with its gain.
+- Renaming a mic whose name holds characters shurectl can't send, such as "é", dropped them
+  without saying so, and a name of only such characters was sent empty. The editor now opens
+  without them, and an empty name is refused. All models but the MV7.
+- A hand-edited preset without `monitor_mix` set Monitor Mix or Mic Level to 0%. It now
+  leaves the level as it is. All models.
+- The LED tab showed the Shure pulsing theme when shurectl didn't know which one was set, as
+  the MV7+ doesn't report it, and saved it in presets and printed it in `--json`. It now
+  shows "Unknown" until you choose one, and leaves it out of both. MV7+.
+- The gain check kept saying the gain was right after you changed it, and didn't warn that it
+  had heard the default input when it found nothing to change. It now says "Gain changed:
+  check again.", and gives the warning. All models.
+- Turning the mouse wheel over Gain started a running gain check over even when the step wasn't
+  sent, as the device had just been changed elsewhere. All models.
+- A preset load or Mic Preset that stopped a gain check had its own message replaced by the
+  one about the check. The status bar now shows both. All models.
+- After the system's audio server restarted, the level meter stayed empty until a restart of
+  shurectl. `r` now starts it again (unconfirmed with a real restart). All models.
+- When a device error or a mode change left the settings unread, "press r to retry" could be
+  cut off at the end of the status bar. It now comes first. All models.
+- Pressing Enter on a new device name while the settings were unread threw away what you
+  typed. The name now stays open; `r` needs it closed first, so copy a long one before you
+  press Esc. All models but the MV7.
+- On Windows, characters typed with AltGr, such as `@` on a German keyboard, didn't go into
+  names. They now do (unconfirmed on Windows). All models.
+- The load box listed EQ band changes without saying that they aren't heard in the preset's
+  mode. They're now marked "(in Manual)" or "(in Advanced tone)". Both MVX2U and the MV6 Gen 2.
+- The line across the EQ band bars sat a little off 0 dB. Both MVX2U and the MV6 Gen 2.
+- MV7: the Summary cut off "High Pass + Presence Boost" in narrower terminals. The Summary now
+  reads "HP + Presence"; the EQ tab still spells it out.
+- The device picker's `shurectl --device …` tip didn't work for a serial with spaces. It's
+  now quoted, and left out when it doesn't fit.
+- Two shurectl saving the same preset at the same moment could make one of the saves fail.
+
 ## 2.21.2 — 2026-12-14
 
 A Factory Reset waiting for Enter now closes when a setting changes on the device, and the

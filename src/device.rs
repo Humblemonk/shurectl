@@ -102,6 +102,17 @@ const READ_TIMEOUT_MS: i32 = 200;
 /// turn out slower than this, they are left queued and refresh shows stale values.
 const ACK_TIMEOUT_MS: i32 = 15;
 
+/// How long the input has to stay quiet before a readback's first GET, in
+/// milliseconds. The MV7+ sends an ack and an echo 9–19 ms after a CONFIRM
+/// (MOTIV capture on firmware 1.6), so after a preset load some can still be on
+/// their way once `send_set()` has stopped waiting.
+const QUIET_INPUT_MS: i32 = 20;
+
+/// The longest to wait for that: a device that never goes quiet must not hold up
+/// the TUI, or another shurectl waiting for the lock. Its strays are then told
+/// from answers as far as `send_get_past_strays()` can.
+const QUIET_INPUT_WAIT: Duration = Duration::from_millis(250);
+
 /// The most stray reports (`send_get_past_strays()`) one GET passes over;
 /// after that it has no answer.
 const STRAY_REPLIES_MAX: usize = 4;
@@ -191,6 +202,22 @@ impl std::fmt::Display for Ambiguous {
 
 impl std::error::Error for Ambiguous {}
 
+/// No device is at the path a list gave: it was unplugged since.
+#[derive(Debug)]
+pub struct NotListed(pub String);
+
+impl std::fmt::Display for NotListed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "No device found at {}. Use --list to see available devices.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NotListed {}
+
 /// The MV7 answered that it didn't take a SET: it is locked, or a re-read
 /// showed the setting unchanged. Unlike a timeout or a bare `[Failed]` (which
 /// can also mean the mic already had the value), the old value is certain, so
@@ -225,7 +252,9 @@ pub trait HidTransport {
     /// The USB descriptor product string, if the device reports one.
     fn product(&self) -> Option<String>;
     /// Whether a device with this model and USB serial is still in the OS
-    /// device list. Nothing is sent to the device.
+    /// device list. shurectl sends the device nothing, but on Windows hidapi
+    /// opens each HID device to list it and asks for its strings (read in
+    /// hidapi 2.6's source; what that puts on the wire is unconfirmed).
     fn is_present(&self, model: DeviceModel, serial: &str) -> Result<bool>;
     /// A new handle to the same device after it was unplugged and plugged back in.
     fn reopen(&self, model: DeviceModel, serial: &str) -> Result<Box<dyn HidTransport>>;
@@ -257,7 +286,7 @@ impl HidTransport for HidapiTransport {
     }
 
     fn read_timeout(&self, buf: &mut [u8], timeout_ms: i32) -> Result<usize> {
-        Ok(self.device.read_timeout(buf, timeout_ms)?)
+        retry_interrupted(timeout_ms, |left_ms| self.device.read_timeout(buf, left_ms))
     }
 
     fn serial_number(&self) -> Option<String> {
@@ -290,6 +319,30 @@ impl HidTransport for HidapiTransport {
                 model.display_name()
             ))
             .into()),
+        }
+    }
+}
+
+/// Run a HID `read` of up to `timeout_ms`, again for the time left when a
+/// signal interrupts it. hidapi's Linux backend returns `poll()`'s EINTR as an
+/// error, and a terminal resize (SIGWINCH, which crossterm handles) during a
+/// read would otherwise show a connected device as disconnected (seen in 2.21.2
+/// and gone with this, resizing a PTY nonstop, MVX2U Gen 2, 2026-12-31).
+fn retry_interrupted(
+    timeout_ms: i32,
+    mut read: impl FnMut(i32) -> hidapi::HidResult<usize>,
+) -> Result<usize> {
+    let started = Instant::now();
+    let mut left_ms = timeout_ms;
+    loop {
+        match read(left_ms) {
+            Err(hidapi::HidError::IoError { error })
+                if error.kind() == std::io::ErrorKind::Interrupted =>
+            {
+                let elapsed_ms = i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX);
+                left_ms = timeout_ms.saturating_sub(elapsed_ms).max(0);
+            }
+            result => return Ok(result?),
         }
     }
 }
@@ -655,8 +708,9 @@ impl ShureDevice {
     }
 
     /// Whether this device is still plugged in, from the OS device list alone.
-    /// Nothing is sent to the device, so polling this cannot disturb the
-    /// protocol or a command MOTIV has in flight.
+    /// shurectl sends the device nothing, so polling this doesn't disturb the
+    /// protocol or a command MOTIV has in flight (on Windows, see
+    /// [`HidTransport::is_present`]).
     pub fn is_present(&self) -> Result<bool> {
         self.transport.is_present(self.model, &self.serial_number)
     }
@@ -674,9 +728,7 @@ impl ShureDevice {
         let info = api
             .device_list()
             .find(|d| d.path().to_string_lossy() == path)
-            .ok_or_else(|| {
-                anyhow!("No device found at {path}. Use --list to see available devices.")
-            })?;
+            .ok_or_else(|| NotListed(path.to_string()))?;
 
         let pid = info.product_id();
         let Some(model) = supported_model(info) else {
@@ -889,10 +941,20 @@ impl ShureDevice {
     /// name, so a stale one would otherwise be read as the answer to the next
     /// command.
     fn drain_input(&self, buf: &mut [u8]) -> Result<()> {
+        self.drain_input_until_quiet(buf, 0)
+    }
+
+    /// [`Self::drain_input`], going on until nothing has come for `quiet_ms`,
+    /// for `QUIET_INPUT_WAIT` at most.
+    fn drain_input_until_quiet(&self, buf: &mut [u8], quiet_ms: i32) -> Result<()> {
         self.debug_assert_exclusive();
+        let started = Instant::now();
         for _ in 0..DRAIN_MAX_REPORTS {
-            let n = self.transport.read_timeout(buf, 0).map_err(read_failed)?;
-            if n == 0 {
+            let n = self
+                .transport
+                .read_timeout(buf, quiet_ms)
+                .map_err(read_failed)?;
+            if n == 0 || started.elapsed() >= QUIET_INPUT_WAIT {
                 return Ok(());
             }
         }
@@ -919,13 +981,13 @@ impl ShureDevice {
     /// Load a preset onto the MV7: `apply_preset` puts its settings onto the
     /// mic's own readback, and only the settings that then differ from what the
     /// mic has are written: it answers `[Failed]` to a SET that changes nothing.
-    /// A refused setting is skipped and the rest still load. Returns the
-    /// refused settings, for the status message.
+    /// A refused setting is skipped and the rest still load. Returns what the
+    /// mic didn't take, for the status message.
     pub fn load_mv7_preset(
         &self,
         apply_preset: impl Fn(&mut DeviceState),
         write_monitor_mix: bool,
-    ) -> Result<Vec<String>> {
+    ) -> Result<LoadOutcome> {
         self.ensure_text_protocol()?;
         // Its readbacks and the writes they decide on are one exchange.
         let _exclusive = self.exclusive()?;
@@ -955,7 +1017,12 @@ impl ShureDevice {
         for (label, command) in mv7_text::setting_changes(&current, &target, write_monitor_mix) {
             refused.extend(self.try_text_set(label, &command)?);
         }
-        Ok(refused.iter().map(Refusal::describe).collect())
+        Ok(LoadOutcome {
+            refused: refused.iter().map(Refusal::describe).collect(),
+            // Auto Level has no Limiter, so a load into it sends none anyway.
+            limiter_unread: target.limiter_enabled.is_none()
+                && target.mode == protocol::InputMode::Manual,
+        })
     }
 
     fn check_text_reply(command: &mv7_text::TextCommand, reply: &str) -> Result<()> {
@@ -1104,10 +1171,19 @@ impl ShureDevice {
         // One exchange from the drain to the last GET, so no other shurectl's
         // replies come in between.
         let _exclusive = self.exclusive()?;
-        // Input still queued (a late ack, the reply to a mute read that timed
-        // out, or another shurectl's) would answer the first GET and shift
-        // every later one.
-        self.drain_input(&mut [0u8; PACKET_SIZE])?;
+        // Input still queued or on its way (a late ack, the reply to a mute
+        // read that timed out, or another shurectl's) would answer the first
+        // GET and shift every later one. The MV7's lines each drain their own.
+        match self.model {
+            DeviceModel::Mv7 => {}
+            DeviceModel::Mvx2u
+            | DeviceModel::Mvx2uGen2
+            | DeviceModel::Mv6
+            | DeviceModel::Mv6Gen2
+            | DeviceModel::Mv7Plus => {
+                self.drain_input_until_quiet(&mut [0u8; PACKET_SIZE], QUIET_INPUT_MS)?;
+            }
+        }
         let mut readback = Readback::default();
         readback.state.mute_btn_disabled = None;
         match self.model {
@@ -1136,7 +1212,7 @@ impl ShureDevice {
         }
         if !self.usable_gain(readback.state.gain_tenths) {
             let reason = format!(
-                "Couldn't read a setting: the gain read back, {} dB, is above the {} dB maximum",
+                "Couldn't read Gain: the value read back, {} dB, is above the {} dB maximum",
                 f32::from(readback.state.gain_tenths) / 10.0,
                 f32::from(self.model.max_gain_tenths()) / 10.0
             );
@@ -1171,11 +1247,20 @@ impl ShureDevice {
     }
 
     fn get_state_mv7(&self, readback: &mut Readback) -> Result<()> {
-        for command in mv7_text::state_queries() {
-            let reply = self.send_text(&command)?;
+        for (label, command) in mv7_text::state_queries() {
+            let reply = match self.send_text(&command) {
+                Ok(reply) => reply,
+                Err(e) if e.downcast_ref::<Disconnected>().is_some() => return Err(e),
+                Err(_) => {
+                    return Err(anyhow!(
+                        "Couldn't read {}",
+                        unusable_mv7_reply(label, &command, None)
+                    ));
+                }
+            };
             let applied = mv7_text::apply_reply(&reply, &mut readback.state);
             readback.record(applied, Need::Required, || {
-                format!("{reply:?} in reply to {:?}", command.line)
+                unusable_mv7_reply(label, &command, Some(&reply))
             });
         }
         // The Limiter block is unconfirmed on hardware (see `protocol::mv7_text`):
@@ -1184,13 +1269,15 @@ impl ShureDevice {
         let command = mv7_text::get_limiter();
         readback.state.limiter_enabled = None;
         let reply = match self.send_text(&command) {
-            Ok(reply) => reply,
+            Ok(reply) => Some(reply),
             Err(e) if e.downcast_ref::<Disconnected>().is_some() => return Err(e),
-            Err(_) => String::new(),
+            Err(_) => None,
         };
-        let applied = mv7_text::apply_reply(&reply, &mut readback.state);
+        let applied = reply
+            .as_ref()
+            .is_some_and(|reply| mv7_text::apply_reply(reply, &mut readback.state));
         readback.record(applied, Need::Optional, || {
-            format!("{reply:?} in reply to {:?}", command.line)
+            unusable_mv7_reply("Limiter", &command, reply.as_deref())
         });
         Ok(())
     }
@@ -1551,7 +1638,7 @@ impl ShureDevice {
             | DeviceModel::Mv6Gen2
             | DeviceModel::Mv7Plus => {
                 let reply = self
-                    .drain_input(&mut [0u8; PACKET_SIZE])
+                    .drain_input_until_quiet(&mut [0u8; PACKET_SIZE], QUIET_INPUT_MS)
                     .and_then(|()| self.send_get_past_strays(&cmd_get_serial(self.next_seq())));
                 // Another reply (another shurectl's) would apply to its own
                 // field and leave the serial unknown.
@@ -2047,6 +2134,15 @@ impl Refused {
     }
 }
 
+/// What a preset load left undone ([`ShureDevice::load_mv7_preset()`]).
+#[derive(Debug, Default)]
+pub struct LoadOutcome {
+    /// The settings the MV7 refused.
+    pub refused: Vec<String>,
+    /// Whether the load left the Limiter alone because it couldn't be read.
+    pub limiter_unread: bool,
+}
+
 /// A setting the MV7 refused during a preset load.
 struct Refusal {
     label: &'static str,
@@ -2060,6 +2156,15 @@ impl Refusal {
             Refused::Failed => self.label.to_string(),
             Refused::Locked => format!("{} (locked)", self.label),
         }
+    }
+}
+
+/// What the MV7 answered to the query for the setting `label`, when it was
+/// nothing (`None`) or nothing shurectl knows.
+fn unusable_mv7_reply(label: &str, command: &mv7_text::TextCommand, reply: Option<&str>) -> String {
+    match reply {
+        Some(reply) => format!("{label}: {reply:?} in reply to {:?}", command.line),
+        None => format!("{label}: no reply from the MV7 to {:?}", command.line),
     }
 }
 
@@ -2101,20 +2206,18 @@ impl Readback {
         if !applied && matches!(need, Need::Optional) {
             self.skipped_gets.push(request.to_vec());
         }
-        self.record(applied, need, || match reply {
-            Some(reply) => format!(
-                "{} in reply to {}",
-                reply.describe(),
-                protocol::describe_get(model, request)
-            ),
-            None => format!(
-                "no usable reply to {}",
-                protocol::describe_get(model, request)
-            ),
+        self.record(applied, need, || {
+            let (setting, address) = protocol::describe_get(model, request);
+            match reply {
+                Some(reply) => format!("{setting}: {} in reply to {address}", reply.describe()),
+                None => format!("{setting}: no usable reply at {address}"),
+            }
         });
     }
 
-    /// Count an applied reply, or note a query without one as `describe()`.
+    /// Count an applied reply, or note a query without one as `describe()`,
+    /// which starts with the setting's name so that an 80-column status bar
+    /// shows it.
     fn record(&mut self, applied: bool, need: Need, describe: impl FnOnce() -> String) {
         if applied {
             self.applied += 1;
@@ -2133,9 +2236,9 @@ impl Readback {
         }
         let reason = match self.missing.as_slice() {
             [] => return Ok(self),
-            [only] => format!("Couldn't read a setting: {only}"),
+            [only] => format!("Couldn't read {only}"),
             [first, ..] => format!(
-                "Couldn't read {} settings, first: {first}",
+                "Couldn't read {} settings, first {first}",
                 self.missing.len()
             ),
         };
@@ -2285,6 +2388,46 @@ mod tests {
         as_reply(key, &2400u16.to_be_bytes())
     }
 
+    /// A signal during a read (a terminal resize) must not read as a lost
+    /// device: the read goes on for the time left, and other errors pass.
+    #[test]
+    fn an_interrupted_read_goes_on_for_the_time_left() {
+        let interrupted = || hidapi::HidError::IoError {
+            error: std::io::ErrorKind::Interrupted.into(),
+        };
+        let mut waits = Vec::new();
+        let read = retry_interrupted(200, |left_ms| {
+            waits.push(left_ms);
+            if waits.len() < 3 {
+                std::thread::sleep(Duration::from_millis(5));
+                Err(interrupted())
+            } else {
+                Ok(64)
+            }
+        });
+        assert_eq!(read.expect("read"), 64);
+        assert_eq!((waits.len(), waits[0]), (3, 200));
+        assert!(waits[1] <= 195 && waits[2] <= waits[1] - 5, "{waits:?}");
+
+        // Out of time, it asks once more without waiting: a timeout, not a loss.
+        let mut last_wait = None;
+        let read = retry_interrupted(1, |left_ms| {
+            if last_wait.replace(left_ms).is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+                return Err(interrupted());
+            }
+            Ok(0)
+        });
+        assert_eq!((read.expect("timeout"), last_wait), (0, Some(0)));
+
+        let gone = retry_interrupted(200, |_| {
+            Err(hidapi::HidError::IoError {
+                error: std::io::ErrorKind::NotConnected.into(),
+            })
+        });
+        assert!(gone.is_err());
+    }
+
     #[test]
     fn readback_names_the_query_an_unrecognised_reply_answered() {
         let mut readback = Readback::default();
@@ -2294,11 +2437,12 @@ mod tests {
             Some(&unknown_reply()),
             Need::Optional,
         );
-        let gain = protocol::describe_get(DeviceModel::Mv6Gen2, &cmd_get_gain(0));
+        let (setting, address) = protocol::describe_get(DeviceModel::Mv6Gen2, &cmd_get_gain(0));
+        assert_eq!(setting, "Gain");
         assert_eq!(
             readback.skipped,
             vec![format!(
-                "feature 0x7f 0x7f (prefix 0x00) in reply to {gain}"
+                "Gain: feature 0x7f 0x7f (prefix 0x00) in reply to {address}"
             )]
         );
     }
@@ -2345,12 +2489,10 @@ mod tests {
         );
         readback.apply(DeviceModel::Mv6Gen2, &cmd_get_mute(1), None, Need::Required);
         let err = readback.finish().err().expect("mute unanswered");
+        let (_, address) = protocol::describe_get(DeviceModel::Mv6Gen2, &cmd_get_mute(1));
         assert_eq!(
             err.to_string(),
-            format!(
-                "Couldn't read a setting: no usable reply to {}",
-                protocol::describe_get(DeviceModel::Mv6Gen2, &cmd_get_mute(1))
-            )
+            format!("Couldn't read Mute: no usable reply at {address}")
         );
 
         let mut readback = Readback::default();
@@ -2370,7 +2512,7 @@ mod tests {
         let err = readback.finish().err().expect("two unanswered");
         assert!(
             err.to_string()
-                .starts_with("Couldn't read 2 settings, first: feature 0x7f")
+                .starts_with("Couldn't read 2 settings, first Mute: feature 0x7f")
         );
     }
 
@@ -2572,17 +2714,20 @@ mod tests {
             fake.open().get_state().expect("readback");
             for packet in fake.log_since(0) {
                 if let PacketKind::Get { feature } = packet.kind {
-                    let described = protocol::describe_get(model, &packet.raw);
+                    let (setting, _) = protocol::describe_get(model, &packet.raw);
                     assert!(
-                        described.contains(" at feature"),
-                        "{model:?} {feature}: {described}"
+                        !setting.starts_with("feature"),
+                        "{model:?} {feature}: {setting}"
                     );
                 }
             }
         }
         assert_eq!(
             protocol::describe_get(DeviceModel::Mv6Gen2, &cmd_get_auto_gain(0)),
-            "Target Level at feature 0x01 0x87 (prefix 0x00)"
+            (
+                "Target Level".to_string(),
+                "feature 0x01 0x87 (prefix 0x00)".to_string()
+            )
         );
     }
 }

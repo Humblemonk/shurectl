@@ -1,0 +1,10 @@
+{"scenario": "mute-while-lost-then-unplugged-shows-off", "models": "all", "modes": ["fake"]}
+{"click_on": "Mute:"}
+{"device": {"fail_io": true}}
+{"tick": 1000}
+{"device": {"fail_io": false}}
+{"key": "Enter"}
+{"expect": {"connected": false, "state": {"muted": true}, "screen_contains": "● ON"}}
+{"device": "unplug"}
+{"tick": 1000}
+{"expect": {"connected": false, "state": {"muted": false}, "status": "disconnected — it reconnects automatically when plugged back in", "screen_not_contains": "● ON"}}

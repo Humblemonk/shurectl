@@ -1,0 +1,17 @@
+{"scenario": "preset-without-gain-lock-cut-short", "models": ["mvx2u-gen2", "mv6", "mv6-gen2"], "modes": ["fake"]}
+{"preset_dir": "fixtures/presets-mv7plus"}
+{"key": "Down", "repeat": 3}
+{"key": "Enter"}
+{"expect": {"state": {"mv6_gain_locked": true}}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"device": {"fail_after": 4}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Preset may be only partly loaded. Load it again, then turn Gain Lock on. Reconnected to ", "state": {"mv6_gain_locked": false}}}
+{"device": {"fail_after": 9}}
+{"key": "Enter"}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Preset may be only partly loaded. Load it again, then turn Gain Lock on. Reconnected to "}}

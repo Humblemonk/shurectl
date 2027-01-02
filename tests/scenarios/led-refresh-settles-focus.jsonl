@@ -2,16 +2,20 @@
 {"key": "Tab", "repeat": 4}
 {"key": "Enter"}
 {"key": "Down", "repeat": 2}
-{"key": "Enter"}
+{"key": "Enter", "repeat": 2}
 {"key": "Down"}
 {"expect": {"focus": "LedPulsingR", "screen_contains": "Pulsing R"}}
 {"key": "r"}
-{"expect": {"focus": "LedBehavior", "screen_not_contains": "Pulsing R"}}
+{"expect": {"focus": "LedPulsingR", "state": {"led_pulsing_theme": "Custom"}, "screen_contains": "Pulsing R"}}
+{"device": "unplug"}
+{"tick": 2000}
+{"device": "replug"}
+{"tick": 2000}
+{"tick": 2000}
+{"expect": {"connected": true, "focus": "LedBehavior", "state": {"led_pulsing_theme": null}, "screen_not_contains": "Pulsing R"}}
 {"key": "Right"}
 {"expect": {"focus": "LedBehavior", "no_packets": true}}
-{"key": "Down"}
-{"expect": {"focus": "LedBrightness"}}
-{"key": "Down"}
+{"key": "Down", "repeat": 2}
 {"expect": {"focus": "LedTheme"}}
 {"key": "r"}
 {"expect": {"focus": "LedTheme"}}

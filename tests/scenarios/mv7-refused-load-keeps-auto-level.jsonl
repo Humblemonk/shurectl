@@ -1,0 +1,27 @@
+{"scenario": "mv7-refused-load-keeps-auto-level", "models": ["mv7"], "modes": ["fake"]}
+{"key": "Enter"}
+{"click_on": "Mic Position:"}
+{"key": "Enter"}
+{"click_on": "Presets"}
+{"key": "s"}
+{"expect": {"status": "Saved to", "state": {"mode": "Auto", "auto_position": "Far"}}}
+{"click_on": "Main"}
+{"click_on": "Mic Position:"}
+{"key": "Enter"}
+{"click_on": "Mode:"}
+{"key": "Enter"}
+{"expect": {"state": {"mode": "Manual", "auto_position": "Near"}}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"device": {"refuse_writes": 1}}
+{"key": "Enter"}
+{"expect": {"status": "The MV7 refused: Mode.", "state": {"mode": "Manual", "auto_position": "Near"}}}
+{"key": "Enter"}
+{"device": {"refuse": 1}}
+{"key": "Enter"}
+{"expect": {"status": "Settings read back from the device.", "state": {"mode": "Manual", "auto_position": "Near"}}}
+{"click_on": "Main"}
+{"click_on": "Mode:"}
+{"key": "Enter"}
+{"expect": {"text_sent": "dspMode 02", "state": {"mode": "Auto", "auto_position": "Near"}}}

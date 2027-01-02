@@ -1,0 +1,12 @@
+{"scenario": "mv7-unconfirmed-unmute-is-read-back", "models": ["mv7"], "modes": ["fake"]}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"focus": "Mute", "state": {"muted": true}}}
+{"device": {"unanswered_line": "micMute off"}}
+{"device": {"refuse": 1}}
+{"key": "Enter"}
+{"expect": {"connected": true, "state": {"muted": false}, "status": "Mute state unknown, shown as OFF", "status_is_error": true}}
+{"device": {"muted": false}}
+{"tick": 2200}
+{"tick": 2200}
+{"expect": {"state": {"muted": false}, "status": "Settings not read yet — press r to retry. Mute read: OFF.", "status_is_error": true}}

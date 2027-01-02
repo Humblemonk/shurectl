@@ -45,7 +45,7 @@ brew install humblemonk/shurectl/shurectl
 **Cargo**
 
 ```bash
-cargo install --git https://github.com/Humblemonk/shurectl.git
+cargo install --locked --git https://github.com/Humblemonk/shurectl.git
 ```
 
 On Linux this needs `libasound2-dev` and `libudev-dev` (Debian/Ubuntu names). On Windows it
@@ -111,7 +111,7 @@ though any key cancels a Factory Reset or preset load waiting for `Enter`.
 On the Presets tab, `s` saves the current settings into the focused slot, and `Enter` on its
 name renames it. `Enter` on its actions row shows what loading it would change; `Enter` again
 loads it onto the device (leaving mute as it is), and `Esc` cancels. Each slot is a
-hand-editable file, `preset_1.toml` through `preset_4.toml`, in:
+hand-editable file, `preset_1.toml` through `preset_4.toml` (read again when you open the tab), in:
 
 | Platform | Location |
 |----------|----------|
@@ -150,11 +150,13 @@ device but cannot open it. Check the status bar for the reason, then follow "Can
 device" above. With two identical devices that report no USB serial number, restart
 shurectl with `--device`.
 
-**"Couldn't read a setting" in the status bar** — the device didn't answer a query, or
-answered with a setting shurectl doesn't know. shurectl sends no changes except mute until
-a full read succeeds; press `r` to retry. shurectl supports only the latest firmware, so if
-it keeps happening, install any firmware update the MOTIV app offers. If that doesn't help,
-please open an issue with the message and the firmware version shurectl shows.
+**"Settings not read yet" or "Couldn't read the settings" in the status bar** — the device
+didn't answer a query for the setting it names, or answered with one shurectl doesn't know.
+shurectl sends no changes except mute until a full read succeeds; press `r` to retry. shurectl
+supports only the latest firmware, so if it keeps happening, install any firmware update the
+MOTIV app offers. If that doesn't help, please open an issue with the message and the firmware
+version shurectl shows. After "State refreshed from device", "Couldn't read …" means that only
+the setting it names is unavailable; everything else works.
 
 **No gain slider in Auto Level mode** — This is correct hardware behaviour; the device
 sets its own gain in Auto Level mode, so the slider is hidden. Switch to Manual mode first.

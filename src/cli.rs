@@ -352,9 +352,20 @@ fn write_settings(
     if let Some((index, slot)) = preset {
         app.presets[index] = Some(slot);
         let action = DeviceAction::LoadPreset(index);
+        let switched_from = app.device_state.mode;
         write(app, device, "--preset", action, |_| {}, report)
             .map_err(|e| progress.fail(&["--preset"], e))?;
         progress.applied.push("--preset");
+        // As after --mode below: whether a mode switch can change mute is
+        // unconfirmed, so the JSON mustn't print the mute read before it.
+        if request.json
+            && app.device_state.mode != switched_from
+            && let Some(dev) = device.as_ref()
+        {
+            read_state(app, dev)
+                .context("Could not read the device again after the load")
+                .map_err(|e| progress.fail(&[], e))?;
+        }
     }
     // The TUI's focus order after mute: mode, gain, then the monitor levels.
     if let Some(choice) = request.mode {
@@ -452,8 +463,11 @@ fn write_settings(
     if let Some(amount) = request.monitor_mix {
         let mix = match amount {
             Amount::To(value) => absolute_level("--monitor-mix", value)?,
-            Amount::By(presses) => pressed(app, Focus::MonitorMix, presses).monitor_mix,
+            Amount::By(presses) => stepped_monitor_mix(app, presses),
         };
+        // What the device keeps, so the status and `--json` name that: the
+        // MV7's 1% and 2% are 0%.
+        let mix = app.device_model.monitor_mix_as_stored(mix);
         let action = DeviceAction::SetMonitorMix(mix);
         write(
             app,
@@ -663,6 +677,16 @@ fn write(
     let target = if unchanged { &mut no_device } else { device };
     crate::apply_action(app, target, action, Some(before));
     if app.status_is_error {
+        // A mute the MV7 refused, sent before anything was read: no readback
+        // failed, and the refusal is sure the old value still stands
+        // (`device::Rejected`).
+        let refused = app
+            .status_message
+            .strip_prefix(crate::STATE_UNREAD_HINT)
+            .filter(|_| is_mute && app.mute_unconfirmed.is_none());
+        if let Some(refused) = refused {
+            bail!("{} Mute is unchanged.", refused.trim_start());
+        }
         let mut message = without_tui_hints(&app.status_message);
         // The screen would show the mute read back; say it instead.
         if is_mute && app.device_connected && !app.state_unread {
@@ -695,6 +719,7 @@ fn without_tui_hints(status: &str) -> String {
             "Try again once the other shurectl is done.",
         )
         .replace(crate::LANDED_HINT, ".")
+        .replace(crate::LANDED_MUTE_HINT, ".")
         .replace(crate::MUTE_UNKNOWN_NOTE, "The mute state is unknown.")
         .replace(crate::RECONNECT_HINT, "the device disconnected.")
         .replace(crate::LOST_HINT, "the device disconnected.")
@@ -760,8 +785,16 @@ fn check_writes(request: &Request, app: &App) -> Result<()> {
             DeviceAction::SetMv7PlaybackMix(0),
         ),
     ];
+    let switches_to_auto =
+        app.device_state.mode == InputMode::Manual && planned.device_state.mode == InputMode::Auto;
     for (asked, flag, action) in writes {
         if asked && !planned.offers(&action) {
+            if switches_to_auto && matches!(action, DeviceAction::SetGain(_)) {
+                bail!(
+                    "{flag}: --mode switches the {} to Auto Level mode, which sets its own gain.",
+                    app.device_model.display_name()
+                );
+            }
             bail!("{}", refusal(&planned, flag, &action));
         }
     }
@@ -836,6 +869,22 @@ fn pressed(app: &App, focus: Focus, presses: i32) -> DeviceState {
     control.device_state
 }
 
+/// The Monitor Mix `presses` steps away. Each run reads the device afresh, and
+/// the MV7 stores 1% and 2% as 0%, so a step up there goes on to the first
+/// level it stores as another one; the TUI keeps 1% and 2% on screen instead.
+fn stepped_monitor_mix(app: &App, presses: i32) -> u8 {
+    let mix = pressed(app, Focus::MonitorMix, presses).monitor_mix;
+    let stored = |mix| app.device_model.monitor_mix_as_stored(mix);
+    let current = stored(app.device_state.monitor_mix);
+    if presses > 0 {
+        (mix..=100)
+            .find(|&mix| stored(mix) != current)
+            .unwrap_or(mix)
+    } else {
+        mix
+    }
+}
+
 /// The JSON `--json` prints: identity and mute, and the settings in the
 /// preset format (`PresetSlot`), which leaves out what the model lacks.
 fn state_json(app: &App) -> Result<Value> {
@@ -852,6 +901,11 @@ fn state_json(app: &App) -> Result<Value> {
         if !model.has_playback_mix() || app.playback_unread() {
             fields.remove("playback_mix");
         }
+        // From the tenths: the preset's `f32` would print 24.3 as 24.299999….
+        fields.insert(
+            "gain_db".to_string(),
+            json!(f64::from(state.gain_tenths) / 10.0),
+        );
         // The preset file keeps EQ gains in tenths of a dB under `gain_db`;
         // show dB, as the top-level `gain_db` is, so -40 can't read as -40 dB.
         if let (Some(bands), Some(Value::Array(shown))) =
@@ -912,6 +966,26 @@ mod tests {
             .and_then(|()| execute(request, None, dev, &mut |_| {}))
             .expect("run");
         turns()
+    }
+
+    /// Repeated runs climb from 0% on every model, though the MV7 stores 1%
+    /// and 2% as 0%, and stop at 100%.
+    #[test]
+    fn a_monitor_mix_step_up_always_changes_what_is_stored() {
+        for model in MODELS {
+            let mut app = App {
+                device_model: model,
+                ..App::default()
+            };
+            for mix in 0..=100 {
+                app.device_state.monitor_mix = mix;
+                let stored = model.monitor_mix_as_stored(mix);
+                let up = model.monitor_mix_as_stored(stepped_monitor_mix(&app, 1));
+                assert!(up > stored || stored == 100, "{model:?}: {mix} → {up}");
+            }
+            app.device_state.monitor_mix = 1;
+            assert_eq!(stepped_monitor_mix(&app, -1), 0, "{model:?}");
+        }
     }
 
     /// A toggle reads and writes in one turn at the device, so a second
@@ -1060,9 +1134,34 @@ mod tests {
         }
     }
 
+    /// The MV7 stores 1% and 2% as 0%, so that is what a run says it set.
     #[test]
-    fn json_shows_eq_gains_in_db() {
+    fn a_monitor_mix_is_reported_as_the_device_stores_it() {
+        for model in MODELS {
+            let fake = FakeDevice::new(model);
+            let request = Request {
+                monitor_mix: Some(Amount::To(2.0)),
+                json: true,
+                ..Request::default()
+            };
+            let (result, said, _) = run_on(&fake, &request);
+            let json = state_json(&result.expect("writes")).expect("serializes");
+            let stored = model.monitor_mix_as_stored(2);
+            assert_eq!(json["settings"]["monitor_mix"], json!(stored), "{model:?}");
+            assert!(
+                said.iter()
+                    .any(|line| line.contains(&format!("→ {stored}%"))),
+                "{model:?}: {said:?}"
+            );
+            let read = fake.open().get_state().expect("readback").state;
+            assert_eq!(read.monitor_mix, stored, "{model:?}");
+        }
+    }
+
+    #[test]
+    fn json_shows_gains_in_db() {
         let mut state = FakeDevice::seed_state(DeviceModel::Mvx2uGen2);
+        state.gain_tenths = 243;
         state.eq_bands[0].gain_db = -40;
         state.eq_bands[4].gain_db = 15;
         let fake = FakeDevice::with_state(DeviceModel::Mvx2uGen2, state);
@@ -1072,6 +1171,7 @@ mod tests {
         };
         let (result, _, _) = run_on(&fake, &request);
         let json = state_json(&result.expect("reads")).expect("serializes");
+        assert_eq!(json["settings"]["gain_db"].to_string(), "24.3");
         let bands = &json["settings"]["eq_bands"];
         assert_eq!(bands[0]["gain_db"], json!(-4.0));
         assert_eq!(bands[4]["gain_db"], json!(1.5));
@@ -1281,13 +1381,12 @@ mod tests {
                 mode: Some(ModeChoice::Toggle),
                 ..Request::default()
             };
-            let (result, _, _) = run_on(&fake, &toggle);
-            let app = result.unwrap_or_else(|e| panic!("{model:?}: {e:#}"));
-            assert_eq!(
-                app.device_state.mode,
-                InputMode::Auto,
-                "{model:?}: from Manual"
-            );
+            // The fake starts in Manual; the second toggle finds it in Auto.
+            for expected in [InputMode::Auto, InputMode::Manual] {
+                let (result, _, _) = run_on(&fake, &toggle);
+                let app = result.unwrap_or_else(|e| panic!("{model:?} to {expected:?}: {e:#}"));
+                assert_eq!(app.device_state.mode, expected, "{model:?}");
+            }
         }
     }
 
@@ -1444,7 +1543,9 @@ mod tests {
                 crate::device::Busy
             )
         );
-        for message in [unread, mute, gone, busy] {
+        let landed = format!("Mode → Manual{} busy.", crate::LANDED_MUTE_HINT);
+        assert_eq!(without_tui_hints(&landed), "Mode → Manual. busy.");
+        for message in [unread, mute, gone, busy, landed] {
             let plain = without_tui_hints(&message);
             assert!(
                 !plain.to_lowercase().contains("press r") && !plain.contains("shown"),
@@ -1535,6 +1636,157 @@ mod tests {
                 format!("Device error: The MV7 rejected \"{cmd}\". Mute is {expected_state}.")
             );
             assert!(lines.is_empty());
+        }
+    }
+
+    /// A mute sent before any read that the MV7 refuses: nothing failed to be
+    /// read back, and the mute is as it was.
+    #[test]
+    fn a_rejected_mute_before_any_read_says_it_is_unchanged() {
+        for (muted, action, line) in [
+            (false, MuteAction::On, "micMute on"),
+            (true, MuteAction::Off, "micMute off"),
+        ] {
+            let fake = FakeDevice::new(DeviceModel::Mv7);
+            fake.set_muted_on_device(muted);
+            fake.faults_mut(|faults| faults.refuse_writes = 1);
+            let (result, lines, _) = run_on(&fake, &mute(action));
+            assert_eq!(
+                error_of(result),
+                format!("Device error: The MV7 rejected \"{line}\". Mute is unchanged.")
+            );
+            assert!(lines.is_empty());
+        }
+    }
+
+    /// An unmute the readback doesn't show yet is never reported as Muted, nor
+    /// is a mute: Muted only when the write and the readback both say so.
+    #[test]
+    fn muted_is_reported_only_when_the_readback_agrees() {
+        for model in MODELS.into_iter().filter(|m| *m != DeviceModel::Mv7) {
+            for (action, muted) in [(MuteAction::Off, true), (MuteAction::On, false)] {
+                let fake = FakeDevice::new(model);
+                fake.set_muted_on_device(muted);
+                fake.faults_mut(|faults| faults.ignores_mute = true);
+                let request = Request {
+                    mute: Some(action),
+                    monitor_mix: Some(Amount::To(40.0)),
+                    ..Request::default()
+                };
+                let app = run_on(&fake, &request).0.expect("went through");
+                assert!(!app.device_state.muted, "{model:?}");
+            }
+        }
+    }
+
+    /// A mode switch that unmutes the mic gets the mute sent again, whatever
+    /// else fails around it, or the error doesn't claim the mute.
+    #[test]
+    fn a_mute_undone_by_a_mode_switch_is_sent_again() {
+        let request = Request {
+            mute: Some(MuteAction::On),
+            mode: Some(ModeChoice::Toggle),
+            ..Request::default()
+        };
+        let mut resent_after_a_failure = false;
+        for model in MODELS {
+            for refuse_after in (0..90).map(Some).chain([None]) {
+                let fake = FakeDevice::new(model);
+                fake.faults_mut(|faults| {
+                    faults.mode_unmutes = true;
+                    faults.refuse_after = refuse_after;
+                });
+                let (result, _, _) = run_on(&fake, &request);
+                // One still to come isn't for this read.
+                fake.faults_mut(|faults| *faults = Default::default());
+                let muted = fake.open().read_mute().ok().flatten() == Some(true);
+                match result {
+                    Ok(app) => assert!(
+                        muted && app.device_state.muted,
+                        "{model:?} {refuse_after:?}"
+                    ),
+                    Err(e) => {
+                        let e = format!("{e:#}");
+                        resent_after_a_failure |= e.contains("--mute was sent again");
+                        let claims = e.contains("sent again")
+                            || e.contains("before it: --mute.")
+                            || e.contains("before it: --mute,");
+                        assert!(muted || !claims, "{model:?} {refuse_after:?}: {e}");
+                    }
+                }
+            }
+        }
+        assert!(resent_after_a_failure);
+    }
+
+    /// The JSON after a preset that switched the mode shows the mute the device
+    /// has then, not the one read before the load.
+    #[test]
+    fn a_presets_json_shows_a_mute_its_mode_switch_undid() {
+        let request = Request {
+            preset: Some(1),
+            json: true,
+            ..Request::default()
+        };
+        for model in MODELS {
+            let fake = FakeDevice::new(model);
+            fake.set_muted_on_device(true);
+            fake.faults_mut(|faults| faults.mode_unmutes = true);
+            let auto = DeviceState {
+                mode: InputMode::Auto,
+                ..FakeDevice::seed_state(model)
+            };
+            let slot = PresetSlot::from_device_state("P", &auto, model);
+            let app =
+                execute(&request, Some((0, slot)), fake.open(), &mut |_| {}).expect("went through");
+            assert_eq!(app.device_state.mode, InputMode::Auto, "{model:?}");
+            assert!(!app.device_state.muted, "{model:?}");
+        }
+    }
+
+    /// A gain refused because `--mode` switches to Auto Level says so, rather
+    /// than that the device is in it already.
+    #[test]
+    fn a_gain_with_a_switch_to_auto_is_refused_for_that_switch() {
+        for model in MODELS {
+            for mode in [ModeChoice::Auto, ModeChoice::Toggle] {
+                let request = Request {
+                    mode: Some(mode),
+                    gain: Some(Amount::To(20.0)),
+                    ..Request::default()
+                };
+                let (result, _, packets) = run_on(&FakeDevice::new(model), &request);
+                assert_eq!(
+                    error_of(result),
+                    format!(
+                        "--gain: --mode switches the {} to Auto Level mode, which sets its own gain.",
+                        model.display_name()
+                    )
+                );
+                assert_eq!(writes(&packets), 0, "{model:?}");
+            }
+        }
+    }
+
+    /// A toggle whose mute read fell back to a full readback reads again after
+    /// the mute, so a step starts from, and `--json` prints, a fresh state.
+    #[test]
+    fn a_toggle_that_read_everything_reads_again_after_the_mute() {
+        for model in MODELS {
+            let fake = FakeDevice::new(model);
+            fake.faults_mut(|faults| faults.refuse = 1);
+            let request = Request {
+                mute: Some(MuteAction::Toggle),
+                gain: Some(Amount::By(1)),
+                ..Request::default()
+            };
+            let (result, _, packets) = run_on(&fake, &request);
+            result.expect("went through");
+            let sent = packets
+                .iter()
+                .position(|packet| sent_mute(std::slice::from_ref(packet), true))
+                .expect("muted");
+            assert!(reads(&packets[sent..]) > 5, "{model:?}");
         }
     }
 

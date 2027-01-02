@@ -4,4 +4,4 @@
 {"expect": {"state": {"muted": true}}}
 {"device": {"refuse": 2}}
 {"key": "r"}
-{"expect": {"connected": true, "state": {"muted": true, "gain_tenths": 240}, "screen_contains": "24 dB"}}
+{"expect": {"connected": true, "state": {"muted": true, "gain_tenths": 240}, "screen_contains": "24 dB", "status": "Reconnected to "}}

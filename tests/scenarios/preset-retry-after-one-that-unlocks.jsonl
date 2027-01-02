@@ -1,0 +1,24 @@
+{"scenario": "preset-retry-after-one-that-unlocks", "models": ["mvx2u-gen2", "mv6", "mv6-gen2"], "modes": ["fake"]}
+{"preset_dir": "fixtures/presets-mv7plus"}
+{"click_on": "Presets"}
+{"key": "Down", "repeat": 3}
+{"key": "s"}
+{"expect": {"status": "Saved to \"Preset 2\"."}}
+{"click_on": "Main"}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"state": {"mv6_gain_locked": true}}}
+{"click_on": "Presets"}
+{"key": "Down", "repeat": 3}
+{"key": "Enter"}
+{"device": {"fail_after": 9}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"status": "Preset may be only partly loaded: load it again. Reconnected to ", "state": {"mv6_gain_locked": false}}}
+{"key": "Up", "repeat": 2}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0}}
+{"device": {"fail_after": 9}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"status": "Preset may be only partly loaded: load it again. Reconnected to ", "state": {"mv6_gain_locked": false}}}

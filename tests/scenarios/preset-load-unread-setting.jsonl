@@ -1,0 +1,19 @@
+{"scenario": "preset-load-unread-setting", "models": ["mv7plus"], "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "s"}
+{"device": {"refused_get": "MUTE_BUTTON"}}
+{"key": "r"}
+{"expect": {"status": "Couldn't read Mute Button: "}}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "screen_contains": ["Everything that could be read matches the device.", "Not read, so may be skipped: Mute Button"]}}
+{"key": "Enter"}
+{"expect": {"status": "Loaded \"Preset 1\". Mute Button not loaded: "}}
+{"key": "Enter"}
+{"device": {"fail_after": 0}}
+{"key": "Enter"}
+{"device": {"refused_get": null}}
+{"tick": 4000}
+{"expect": {"connected": true, "status_is_error": false, "status": "Reconnected to "}}
+{"key": "Enter"}
+{"expect": {"screen_contains": "Matches the device: loading changes nothing.", "screen_not_contains": "may be skipped"}}

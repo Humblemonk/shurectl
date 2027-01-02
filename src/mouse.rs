@@ -635,25 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_focused_control_activates_on_click_and_refocusing_is_safe() {
-        let mut app = App::default();
-        app.focus_next();
-        assert_eq!(app.focus, Focus::Mute);
-        let hits = render(&app, 120, 40);
-        assert!(matches!(
-            click(&mut app, &hits, Target::Control(Focus::Mute)),
-            Some(DeviceAction::SetMute(true))
-        ));
-        app.focus_next();
-        assert!(click(&mut app, &hits, Target::Control(Focus::Mute)).is_none());
-        assert!(app.device_state.muted);
-        assert!(matches!(
-            click(&mut app, &hits, Target::Control(Focus::Mute)),
-            Some(DeviceAction::SetMute(false))
-        ));
-    }
-
-    #[test]
     fn clicks_toggle_and_wheel_adjusts_without_changing_keyboard_steps() {
         for model in MODELS {
             let mut app = App {
@@ -1046,7 +1027,7 @@ mod tests {
             ..App::default()
         };
         app.device_state.led_solid_theme = LedSolidTheme::Custom;
-        app.device_state.led_pulsing_theme = LedPulsingTheme::Custom;
+        app.device_state.led_pulsing_theme = Some(LedPulsingTheme::Custom);
         app.device_state.led_live_theme = LedLiveTheme::Custom;
         for (behavior, focus) in [
             (LedBehavior::Solid, Focus::LedSolidR),

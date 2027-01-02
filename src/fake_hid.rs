@@ -101,6 +101,10 @@ pub enum LiveField {
     PlaybackMix,
 }
 
+/// How late `Faults::late_acks` come: more than the 15 ms `send_set()` waits for
+/// one, within what the MV7+ was captured taking (9–19 ms).
+const LATE_ACK_MS: i32 = 16;
+
 /// Misbehaviour to inject. Ack and refusal counts are used up as they apply.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Faults {
@@ -108,8 +112,15 @@ pub struct Faults {
     pub drop_acks: usize,
     /// Extra acks to send after the next CONFIRM.
     pub extra_acks: usize,
+    /// Acks of the next CONFIRMs that come too late for `send_set()`: a read
+    /// that waits `LATE_ACK_MS` gets them, or else the next GET outside the
+    /// live poll's (whose reads skip them), ahead of its reply.
+    pub late_acks: usize,
     /// Every read and write fails, as on a stale handle.
     pub fail_io: bool,
+    /// After this many more packets, the next one's write fails once, as in a
+    /// preset load that loses the device partway.
+    pub fail_after: Option<usize>,
     /// Opening the device again fails while it stays plugged in, as an open
     /// refused by the OS would, until cleared.
     pub fail_open: bool,
@@ -132,6 +143,17 @@ pub struct Faults {
     /// MV7 command line left without any reply, as a mic that ignores it,
     /// until cleared.
     pub unanswered_line: Option<String>,
+    /// A report nobody asked for arrives this often, as from a device that is
+    /// never quiet, until cleared. Real time, as for `slow_writes`.
+    pub chatter: Option<std::time::Duration>,
+    /// Mute SETs are acked but change nothing, as when the readback after one
+    /// still holds the old value, until cleared. Not on the MV7.
+    pub ignores_mute: bool,
+    /// A mode switch also unmutes the mic, until cleared.
+    pub mode_unmutes: bool,
+    /// After this many more packets, the next GET or MV7 line is refused, as
+    /// `refuse` does, once.
+    pub refuse_after: Option<usize>,
     /// How long every write takes, as a long preset load does, until cleared.
     /// Real time: it is for tests of what a slow write does to the timing.
     pub slow_writes: Option<std::time::Duration>,
@@ -406,7 +428,10 @@ fn features(model: DeviceModel) -> Vec<Feature> {
         // Its reply address aliases the config lock, so it is never read back.
         set_feature(
             "LED_PULSING_THEME",
-            |s| cmd_set_mv7_led_pulsing_theme(0, s.led_pulsing_theme),
+            |s| {
+                let theme = s.led_pulsing_theme.unwrap_or(LedPulsingTheme::Shure);
+                cmd_set_mv7_led_pulsing_theme(0, theme)
+            },
             None,
         ),
     ];
@@ -494,6 +519,8 @@ struct FakeState {
     /// Presence polls that still report the device absent while it reboots.
     rebooting_polls: u32,
     faults: Faults,
+    /// Acks held back by `Faults::late_acks`.
+    late_acks: VecDeque<Vec<u8>>,
     /// Replies held back by `Faults::late_replies` or `queue_reply_to()`.
     held: Vec<Vec<u8>>,
     /// The lock file every handle on this fake locks, as `device.rs` locks a
@@ -528,6 +555,7 @@ impl FakeState {
             generation: 0,
             rebooting_polls: 0,
             faults: Faults::default(),
+            late_acks: VecDeque::new(),
             held: Vec::new(),
             lock_path: std::env::temp_dir().join(format!(
                 "shurectl-fake-{}-{}.lock",
@@ -619,7 +647,19 @@ impl FakeState {
             mv7_text::FAILED_REPLY.to_string()
         } else {
             match &mut self.shell {
-                Some(shell) => shell.answer(&line),
+                Some(shell) => {
+                    let reply = shell.answer(&line);
+                    let state = DeviceState::default();
+                    let mode =
+                        mv7_text::set_dsp_mode(state.mode, state.auto_position, state.auto_tone);
+                    if is_write
+                        && self.faults.mode_unmutes
+                        && line.split(' ').next() == mode.line.split(' ').next()
+                    {
+                        shell.answer(&mv7_text::set_mute(false).line);
+                    }
+                    reply
+                }
                 None => mv7_text::FAILED_REPLY.to_string(),
             }
         };
@@ -725,6 +765,9 @@ impl FakeState {
                         .get(&key)
                         .map(|value| fake_wire::reply(seq, key, value))
                 };
+                if !protocol::is_live_get(packet) {
+                    self.input.extend(self.late_acks.drain(..));
+                }
                 // Held replies arrive just before this GET's own.
                 self.input.extend(self.held.drain(..));
                 if self.faults.late_replies > 0 {
@@ -768,10 +811,20 @@ impl FakeState {
                 });
                 let confirmed = self.pending_set.take();
                 if let Some((key, value, index)) = &confirmed {
-                    let applied = !self.gain_locked_write(*key);
+                    let mute = self.key_of("MUTE");
+                    let applied = !self.gain_locked_write(*key)
+                        && !(self.faults.ignores_mute && Some(*key) == mute);
                     if applied {
                         self.store.insert(*key, value.clone());
                         self.apply_mic_preset(*key, value);
+                    }
+                    if let Some(mute) = mute
+                        && self.faults.mode_unmutes
+                        && Some(*key) == self.key_of("MODE")
+                        && let Some(feature) = self.feature(mute)
+                    {
+                        let unmuted = (feature.value)(&DeviceState::default());
+                        self.store.insert(mute, unmuted);
                     }
                     if let Some(Packet {
                         kind: PacketKind::Set { applied: flag, .. },
@@ -843,6 +896,9 @@ impl FakeState {
         let dropped = self.faults.drop_acks.min(acks.len());
         self.faults.drop_acks -= dropped;
         acks.truncate(acks.len() - dropped);
+        let late = self.faults.late_acks.min(acks.len());
+        self.faults.late_acks -= late;
+        self.late_acks.extend(acks.split_off(acks.len() - late));
         self.input.extend(acks);
     }
 
@@ -1065,6 +1121,24 @@ impl HidTransport for FakeHid {
             .then(|| fake_wire::parse_request(packet))
             .flatten()
             .map(|parsed| parsed.seq);
+        match state.faults.fail_after {
+            Some(0) => {
+                state.faults.fail_after = None;
+                // The failed packet used up its sequence number.
+                self.last_seq.set(seq.or(self.last_seq.get()));
+                return Err(anyhow!("fake device I/O failed"));
+            }
+            Some(left) => state.faults.fail_after = Some(left - 1),
+            None => {}
+        }
+        match state.faults.refuse_after {
+            Some(0) => {
+                state.faults.refuse_after = None;
+                state.faults.refuse = 1;
+            }
+            Some(left) => state.faults.refuse_after = Some(left - 1),
+            None => {}
+        }
         let expected = self.last_seq.get().map(|last| last.wrapping_add(1));
         match (seq, expected) {
             (Some(seq), Some(expected)) if seq != expected => {
@@ -1080,9 +1154,21 @@ impl HidTransport for FakeHid {
         Ok(packet.len())
     }
 
-    fn read_timeout(&self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize> {
+    fn read_timeout(&self, buf: &mut [u8], timeout_ms: i32) -> Result<usize> {
         let mut state = self.state.borrow_mut();
         state.handle_ok(self.generation)?;
+        if state.input.is_empty() && timeout_ms >= LATE_ACK_MS {
+            // One at a time: the next is as far behind.
+            let late = state.late_acks.pop_front();
+            state.input.extend(late);
+        }
+        if let Some(every) = state.faults.chatter
+            && state.input.is_empty()
+            && i128::from(timeout_ms) >= i128::try_from(every.as_millis())?
+        {
+            std::thread::sleep(every);
+            state.input.push_back(vec![0; PACKET_SIZE]);
+        }
         let Some(report) = state.input.pop_front() else {
             return Ok(0);
         };
@@ -1366,6 +1452,51 @@ mod tests {
             let readback = dev.get_state().expect("readback");
             assert_eq!(readback.state, clean_readback(model, &seeded), "{model:?}");
         }
+    }
+
+    /// An ack still on its way when `send_set()` stops waiting, as the MV7+'s
+    /// can be after a preset load, is waited for, not taken as the answer to
+    /// the readback's first GET, nor to the one for the printed serial.
+    #[test]
+    fn an_ack_on_its_way_doesnt_shift_the_readback() {
+        for model in MODELS
+            .into_iter()
+            .filter(|model| *model != DeviceModel::Mv7)
+        {
+            let seeded = distinct_state(model);
+            let fake = FakeDevice::with_state(model, seeded.clone());
+            let dev = fake.open();
+            // Two, so waiting for only the first isn't enough.
+            let late = || {
+                fake.faults_mut(|faults| faults.late_acks = 2);
+                dev.set_mute(seeded.muted).expect("SET");
+                assert_eq!(fake.0.borrow().late_acks.len(), 2, "{model:?}");
+            };
+            late();
+            let readback = dev.get_state().expect("readback");
+            assert_eq!(readback.state, clean_readback(model, &seeded), "{model:?}");
+            late();
+            let serial = dev.read_factory_serial().expect("not busy");
+            assert_eq!(serial.as_deref(), Some("FAKE0001"), "{model:?}");
+        }
+    }
+
+    /// A device that never goes quiet holds a readback up for a moment, not for
+    /// every report it can send, and is still read right.
+    #[test]
+    fn a_device_that_is_never_quiet_is_still_read_in_time() {
+        let model = DeviceModel::Mv7Plus;
+        let seeded = distinct_state(model);
+        let fake = FakeDevice::with_state(model, seeded.clone());
+        let dev = fake.open();
+        let every = std::time::Duration::from_millis(5);
+        fake.faults_mut(|faults| faults.chatter = Some(every));
+        let started = std::time::Instant::now();
+        let readback = dev.get_state().expect("readback");
+        let took = started.elapsed();
+        assert_eq!(readback.state, clean_readback(model, &seeded));
+        // All 256 reports the drain may read would take 1.3 s.
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     }
 
     #[test]

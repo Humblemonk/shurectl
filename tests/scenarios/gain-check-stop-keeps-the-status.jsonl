@@ -1,0 +1,15 @@
+{"scenario": "gain-check-stop-keeps-the-status", "models": "all", "modes": ["fake"]}
+{"device": {"mode": "Auto"}}
+{"tick": 1000}
+{"click_on": "Presets"}
+{"key": "s"}
+{"device": {"mode": "Manual"}}
+{"tick": 1000}
+{"click_on": "Main"}
+{"key": "g"}
+{"expect": {"screen_contains": "Time left"}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "Enter"}
+{"key": "Enter"}
+{"expect": {"state": {"mode": "Auto"}, "status_is_error": false, "status": "Loaded \"Preset 1\". Gain check stopped: the device left Manual mode."}}

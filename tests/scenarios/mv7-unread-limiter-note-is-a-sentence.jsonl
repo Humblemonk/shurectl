@@ -1,0 +1,4 @@
+{"scenario": "mv7-unread-limiter-note-is-a-sentence", "models": ["mv7"], "modes": ["fake"]}
+{"device": {"unanswered_line": "getBlock 1F"}}
+{"key": "Enter"}
+{"expect": {"status": "Mode → Auto Level. Couldn't read Limiter: "}}

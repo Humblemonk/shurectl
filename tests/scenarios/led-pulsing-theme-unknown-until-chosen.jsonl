@@ -1,0 +1,7 @@
+{"scenario": "led-pulsing-theme-unknown-until-chosen", "models": ["mv7plus"]}
+{"click_on": "LED"}
+{"key": "Enter"}
+{"expect": {"state": {"led_behavior": "Pulsing", "led_pulsing_theme": null}, "screen_contains": "[ Unknown ]", "screen_not_contains": "Pulsing R"}}
+{"key": "Down", "repeat": 2}
+{"key": "Enter"}
+{"expect": {"status": "LED pulsing theme → Shure", "set": "LED_PULSING_THEME", "screen_contains": "[ Shure ]"}}

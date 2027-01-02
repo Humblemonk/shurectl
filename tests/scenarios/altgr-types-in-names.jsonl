@@ -1,0 +1,9 @@
+{"scenario": "altgr-types-in-names", "models": "all"}
+{"click_on": "Presets"}
+{"key": "s"}
+{"key": "Enter"}
+{"expect": {"editing": true}}
+{"key": "@", "mods": "ctrl+alt"}
+{"key": "x", "mods": "ctrl"}
+{"key": "Enter"}
+{"expect": {"editing": false, "status": "Renamed to \"Preset 1@\"."}}

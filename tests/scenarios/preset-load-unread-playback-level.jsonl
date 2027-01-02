@@ -1,0 +1,27 @@
+{"scenario": "preset-load-unread-playback-level", "models": ["mv6"], "modes": ["fake"]}
+{"device": {"playback_mix": 30}}
+{"key": "r"}
+{"click_on": "Presets"}
+{"key": "s"}
+{"device": {"refused_get": "PLAYBACK_LEVEL"}}
+{"device": {"gain_tenths": 300}}
+{"device": "unplug"}
+{"tick": 2000}
+{"device": "replug"}
+{"tick": 4000}
+{"expect": {"connected": true}}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0, "screen_contains": "Not read, so may be skipped: Playback Level"}}
+{"device": {"fail_after": 9}}
+{"key": "Enter"}
+{"device": {"refused_get": null}}
+{"tick": 4000}
+{"expect": {"connected": true, "status": "Preset may be only partly loaded: load it again. Reconnected to "}}
+{"device": {"gain_tenths": 300}}
+{"tick": 1000}
+{"key": "Enter"}
+{"device": {"fail_after": 0}}
+{"key": "Enter"}
+{"tick": 4000}
+{"expect": {"connected": true, "status_is_error": false, "status": "Reconnected to "}}

@@ -23,6 +23,11 @@
 //! The tool is READ-ONLY — it only sends GET packets, never SET or CONFIRM.
 //! It is safe to run against a live device; no settings will be changed.
 //!
+//! On Linux every program with the device open gets every reply, so a sweep
+//! beside shurectl would mix the two up. There the probe holds the lock
+//! shurectl takes for each exchange (`hold_device()`) for the whole sweep: a
+//! shurectl left open says another one has the device until it ends.
+//!
 //! # Prefix bytes
 //!
 //! The payload of every GET packet starts with a prefix byte before the feature address:
@@ -53,6 +58,8 @@
 
 use std::fmt::Write as FmtWrite;
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::fs::{File, TryLockError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -387,6 +394,58 @@ struct ProbeHit {
     known_name: Option<&'static str>,
 }
 
+/// How long to wait for a shurectl at the device to finish its exchange, as
+/// long as shurectl itself waits.
+#[cfg(target_os = "linux")]
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Lock the device's hidraw node, as `device.rs`'s `open_lock_file()` does, and
+/// return it to hold until the sweep ends. `None` when it can't be opened or
+/// locked, where shurectl goes on without a lock too.
+#[cfg(target_os = "linux")]
+fn hold_device(device: &HidDevice) -> Result<Option<File>> {
+    let Ok(info) = device.get_device_info() else {
+        return Ok(None);
+    };
+    match File::open(info.path().to_string_lossy().as_ref()) {
+        Ok(node) => lock_node(node, LOCK_WAIT),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Discard replies to a shurectl that used the device between the open and the
+/// lock, until nothing has come for 20 ms: the sweep would log them as STRAY.
+fn discard_input(device: &HidDevice) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut buf = [0u8; PACKET_SIZE];
+    while Instant::now() < deadline
+        && device
+            .read_timeout(&mut buf, 20)
+            .map_err(|e| anyhow!("HID read failed: {e}"))?
+            > 0
+    {}
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn lock_node(node: File, wait: Duration) -> Result<Option<File>> {
+    let start = Instant::now();
+    loop {
+        match node.try_lock() {
+            Ok(()) => return Ok(Some(node)),
+            Err(TryLockError::WouldBlock) if start.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(anyhow!(
+                    "shurectl or another probe is using the device. Close it, then try again."
+                ));
+            }
+            Err(TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+}
+
 impl Probe {
     fn new(device: HidDevice, delay_ms: u64) -> Self {
         Self {
@@ -713,7 +772,17 @@ fn main() -> Result<()> {
     let pid: u16 = match cli.pid.as_deref() {
         Some(s) => {
             let s = s.trim_start_matches("0x").trim_start_matches("0X");
-            u16::from_str_radix(s, 16).context("--pid must be a hex value, e.g. 0x1033")?
+            let pid =
+                u16::from_str_radix(s, 16).context("--pid must be a hex value, e.g. 0x1033")?;
+            // The original MV7 (0x1012) would read the packets as garbage
+            // command lines.
+            if !SUPPORTED_PIDS.contains(&pid) {
+                return Err(anyhow!(
+                    "{pid:#06x} isn't a device the probe can read. It supports: {}",
+                    pid_list(&SUPPORTED_PIDS)
+                ));
+            }
+            pid
         }
         None => detect_pid(&api)?,
     };
@@ -746,6 +815,10 @@ fn main() -> Result<()> {
         )
     })?;
     device.set_blocking_mode(false).ok();
+    // Held until `main()` returns.
+    #[cfg(target_os = "linux")]
+    let _held = hold_device(&device)?;
+    discard_input(&device)?;
 
     let serial = device
         .get_serial_number_string()
@@ -839,12 +912,16 @@ fn detect_pid(api: &HidApi) -> Result<u16> {
         )),
         _ => Err(anyhow!(
             "Several Shure devices found ({}). Pass --pid to pick one.",
-            pids.iter()
-                .map(|pid| format!("{pid:#06x}"))
-                .collect::<Vec<_>>()
-                .join(", ")
+            pid_list(&pids)
         )),
     }
+}
+
+fn pid_list(pids: &[u16]) -> String {
+    pids.iter()
+        .map(|pid| format!("{pid:#06x}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The current time as `YYYY-MM-DD HH:MM:SS UTC`, for the results header. Probe
