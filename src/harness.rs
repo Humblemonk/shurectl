@@ -1596,6 +1596,33 @@ mod tests {
         ));
     }
 
+    /// A rename that finds the file broken meanwhile leaves it alone, and the
+    /// card shows it as unreadable, not the preset read before.
+    #[test]
+    fn renaming_a_preset_broken_meanwhile_shows_it_unreadable() {
+        let mut harness = Harness::new(DeviceModel::Mv6, true).expect("harness");
+        let path = harness.preset_dir.0.join("preset_1.toml");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"click_on": "Presets"}"#,
+                r#"{"key": "s"}"#,
+                r#"{"key": "Enter"}"#,
+                r#"{"type": "Z"}"#,
+            ],
+        ));
+        let broken = "gain_db = = 12";
+        std::fs::write(&path, broken).expect("break");
+        assert_ok(&run(
+            &mut harness,
+            &[
+                r#"{"key": "Enter"}"#,
+                r#"{"expect": {"editing": false, "status_is_error": true, "status": "Preset file error: line 1", "screen_contains": "Unreadable file"}}"#,
+            ],
+        ));
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), broken);
+    }
+
     /// A preset file error names the system's reason, before the path that an
     /// 80-column status bar cuts off.
     #[test]

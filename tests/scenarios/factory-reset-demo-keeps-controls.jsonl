@@ -1,0 +1,9 @@
+{"scenario": "factory-reset-demo-keeps-controls", "models": ["mvx2u-gen2", "mv6-gen2", "mv7plus"], "modes": ["demo"]}
+{"click_on": "Info"}
+{"key": "Down"}
+{"key": "Enter"}
+{"key": "Enter"}
+{"expect": {"status": "Factory reset sent"}}
+{"click_on": "Main"}
+{"key": "Enter"}
+{"expect": {"status": "Mode → Manual", "status_is_error": false, "state": {"mode": "Manual"}}}

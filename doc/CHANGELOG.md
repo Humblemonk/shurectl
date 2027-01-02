@@ -26,6 +26,11 @@ preset again.
   working and says the meter is unavailable. Linux, all models.
 - A mute sent while the mic only showed as disconnected kept showing ON after it was unplugged,
   until shurectl had read it again after a replug, though a replug can unmute it. All models.
+- Pressing `r` while another shurectl was using the device kept showing Mute ON, though the other
+  one might have unmuted the mic. It now shows Mute as OFF until it's read, and changes wait for
+  an `r` that works. All models.
+- Right after a Factory Reset, `s` saved the erased settings as a preset. Saving, loading and
+  changes other than Mute now wait until the device is back. MVX2U Gen 2, MV6 Gen 2 and MV7+.
 - A preset saved on an MVX2U after loading one from a mic with a Playback Level kept that level,
   and set it on the next mic that has one. It's no longer saved there, and ignored in presets
   that already hold it.
@@ -91,8 +96,8 @@ preset again.
   until a restart, `s` and `d` overwrote or deleted them unseen, and a rename put the old
   settings back. They're now read again when you open the Presets tab, or press `s`, `d` or
   Enter on a preset. If one has changed, `s` and `d` show it first and ask you to press again,
-  a rename keeps the file's settings, and renaming a deleted preset doesn't bring it back. All
-  models.
+  a rename keeps the file's settings, and renaming a deleted preset doesn't bring it back. If a
+  rename finds a mistake in the file, it leaves the file alone and the card says so. All models.
 - A preset file with a mistake in it, or that couldn't be opened, was only called unreadable.
   Its card on the Presets tab and the startup warning now say what is wrong and on which line.
   All models.

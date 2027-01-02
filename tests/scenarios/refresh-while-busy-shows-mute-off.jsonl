@@ -1,0 +1,17 @@
+{"scenario": "refresh-while-busy-shows-mute-off", "models": "all", "modes": ["fake"]}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"focus": "Mute", "state": {"muted": true}}}
+{"device": {"busy": true}}
+{"key": "r"}
+{"expect": {"connected": true, "focus": "Mute", "status_is_error": true, "status": "Another shurectl has the device: mute shown OFF. Press r to retry.", "state": {"muted": false, "gain_tenths": 240}, "screen_not_contains": "● ON"}}
+{"device": {"busy": false}}
+{"tick": 1100}
+{"expect": {"state": {"muted": true}, "status": "Mute read: ON"}}
+{"key": "Down"}
+{"key": "Right"}
+{"expect": {"focus": "Gain", "no_packets": true, "status": "press r to retry", "state": {"gain_tenths": 240}}}
+{"key": "r"}
+{"expect": {"status": "State refreshed from device.", "status_is_error": false, "state": {"muted": true}}}
+{"key": "Right"}
+{"expect": {"status": "Gain → 25", "status_is_error": false}}

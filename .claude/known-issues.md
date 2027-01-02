@@ -21,6 +21,12 @@ When one gets fixed, remove it.
 - **MV7:** a read's reply that comes after its timeout can be taken as the answer to the next
   write, **Mute included**: it could show ON over a live mic until the next live poll. No MV7 is
   known to answer that late.
+- **Sequence numbers:** a packet whose write failed keeps its number, so the next one skips it.
+  The fake refuses a skipped number after `fail_io` (not after `fail_after`), and then shows Mute
+  ON over a live mic until the reconnect, about 4 s. Giving the number back could repeat one the
+  device did get. Real devices answer reads after a jump: each run starts again at 0, and a TUI
+  kept reading after command-line runs (MVX2U Gen 2, 2026-10-24). Whether a write straight after
+  a jump is taken is unconfirmed (2027-01-02).
 - **MV7+ pulsing theme** changed by another shurectl still shows, and is saved, as the one chosen
   here, also after `r`: the mic doesn't report it, and forgetting it on `r` would drop a real
   choice.

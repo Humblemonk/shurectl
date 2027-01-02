@@ -2466,6 +2466,10 @@ fn apply_action(
                 if !matches!(renamed, Ok(false)) {
                     app.presets[*i] = Some(slot);
                 }
+                // The file may no longer be readable: show what it holds now.
+                if renamed.is_err() {
+                    reread_presets(app);
+                }
                 renamed.map(|_| ())
             } else {
                 Ok(())
@@ -2479,6 +2483,10 @@ fn apply_action(
         DeviceAction::FactoryReset => send_if_connected(device, |d| d.factory_reset()).map(|()| {
             // Erased, along with what a load that failed partway changed.
             app.partly_loaded = None;
+            // So are the settings shown: nothing is saved or written from them
+            // until the reconnect reads the device. Demo mode has nothing to
+            // read, so there they'd stay unread for good.
+            app.state_unread = device.is_some();
             // The presence poll sees the reboot as an unplug and reconnects.
             app.set_ok("Factory reset sent — device is restarting and reconnects automatically.");
         }),
@@ -3107,11 +3115,12 @@ fn refused_while_disconnected(app: &App, action: &DeviceAction) -> bool {
     }
 }
 
-/// `r` on a device that stayed connected but didn't answer: the settings
-/// shown were read on this connection and still show, unread until `r` works,
-/// as after a failed write. Whether a replug can go unseen by the old handle
-/// is unconfirmed, so mute shows OFF as after any read that failed: Muted over
-/// a live mic is the worse mistake.
+/// `r` on a device that stayed connected but didn't answer, or that another
+/// shurectl kept busy: the settings shown were read on this connection and
+/// still show, unread until `r` works, as after a failed write. Whether a
+/// replug can go unseen by the old handle is unconfirmed, and the other
+/// shurectl may have unmuted the mic, so mute shows OFF as after any read that
+/// failed: Muted over a live mic is the worse mistake.
 fn keep_read_settings_unread(app: &mut App) {
     app.state_unread = true;
     app.device_state.muted = false;
@@ -3213,9 +3222,11 @@ fn never_read_status(app: &App, e: &dyn std::fmt::Display) -> String {
 /// A readback (`r`, or a reconnect) found another shurectl holding the
 /// device. Never read, it waits as the startup readback does
 /// (`App::waiting_for_device`): no controls, and the live poll reads the
-/// device once it is free. Otherwise `busy` goes to `recover_from_failure()`.
+/// device once it is free. Otherwise the settings read before still show,
+/// unread, and `busy` goes to `recover_from_failure()`.
 fn wait_if_never_read(app: &mut App, busy: anyhow::Error) -> Result<()> {
     if !app.settings_never_read {
+        keep_read_settings_unread(app);
         return Err(busy);
     }
     app.waiting_for_device = true;
@@ -4553,6 +4564,7 @@ mod tests {
         let mut read = App::default();
         let err = wait_if_never_read(&mut read, busy()).expect_err("passed on");
         assert!(is_busy(&err) && !read.waiting_for_device);
+        assert!(read.state_unread && read.mute_unconfirmed);
         app.device_connected = false;
         app.set_err("gone");
         apply_action(&mut app, &mut None, DeviceAction::Refresh, None);
@@ -5775,7 +5787,8 @@ mod tests {
     }
 
     /// `r` on a busy device sent nothing, so it doesn't say "try again" about
-    /// a write; the settings shown are still the ones read.
+    /// a write; the settings shown are still the ones read, which `refresh()`
+    /// marks unread (`refresh-while-busy-shows-mute-off`).
     #[test]
     fn a_busy_refresh_says_to_press_r_again() {
         let mut app = App {

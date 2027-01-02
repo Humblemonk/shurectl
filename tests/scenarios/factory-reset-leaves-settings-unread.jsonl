@@ -1,0 +1,21 @@
+{"scenario": "factory-reset-leaves-settings-unread", "models": ["mvx2u-gen2", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "s"}
+{"device": {"gain_tenths": 300}}
+{"tick": 1000}
+{"click_on": "Info"}
+{"key": "Down"}
+{"key": "Enter"}
+{"key": "Enter"}
+{"expect": {"set": "FACTORY_RESET", "connected": true}}
+{"click_on": "Presets"}
+{"key": "Down"}
+{"key": "s"}
+{"expect": {"status": "press r to retry", "status_is_error": true}}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": null, "status": "press r to retry", "status_is_error": true, "no_packets": true}}
+{"tick": 6000}
+{"expect": {"connected": true, "status_is_error": false, "status": "Reconnected to ", "state": {"gain_tenths": 240}}}
+{"key": "Enter"}
+{"expect": {"confirming_preset_load": 0}}
