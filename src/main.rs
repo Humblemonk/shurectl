@@ -2484,9 +2484,12 @@ fn apply_action(
             // Erased, along with what a load that failed partway changed.
             app.partly_loaded = None;
             // So are the settings shown: nothing is saved or written from them
-            // until the reconnect reads the device. Demo mode has nothing to
-            // read, so there they'd stay unread for good.
-            app.state_unread = device.is_some();
+            // until the reconnect reads the device. Mute shows OFF, as a reset
+            // may unmute the mic (unconfirmed). Demo mode has nothing to read,
+            // so there they'd stay unread for good.
+            if device.is_some() {
+                keep_read_settings_unread(app);
+            }
             // The presence poll sees the reboot as an unplug and reconnects.
             app.set_ok("Factory reset sent — device is restarting and reconnects automatically.");
         }),
@@ -2697,11 +2700,16 @@ fn recover_from_failure(
     // A mute nothing could read back may or may not have landed. Show it as
     // off: Muted over a live mic is the worse mistake, and the live poll
     // shows the real state once the device answers.
-    // Busy sent nothing, but the Muted put back may be stale: another
-    // shurectl may have unmuted the mic, and the live poll waits on it too.
-    let mute_unknown = matches!(action, DeviceAction::SetMute(_))
-        && (read_back == Some(false) || (busy && read_back.is_none() && app.device_state.muted));
-    if mute_unknown {
+    let mute_unread = matches!(action, DeviceAction::SetMute(_)) && read_back == Some(false);
+    // After any busy write, not only a mute, a Muted still shown may be stale:
+    // another shurectl may have unmuted the mic, and the live poll waits on it
+    // too. A busy `r` does the same (`wait_if_never_read()`).
+    let wrote = match kind {
+        ActionKind::FixedWrite | ActionKind::Write | ActionKind::Writes => true,
+        ActionKind::Connection | ActionKind::PresetFile | ActionKind::SavePreset => false,
+    };
+    let mute_stale = busy && wrote && app.device_state.muted;
+    if mute_unread || mute_stale {
         app.device_state.muted = false;
         app.mute_unconfirmed = true;
     }
@@ -2714,7 +2722,7 @@ fn recover_from_failure(
     // the hint goes before the cause, so it fits an 80-column status bar.
     let landed_unread = e
         .downcast_ref::<WriteLanded>()
-        .filter(|_| read_back == Some(false) && !gone && !mute_unknown)
+        .filter(|_| read_back == Some(false) && !gone && !mute_unread)
         .map(|note| {
             let full = format!("{e:#}");
             let cause = full
@@ -2748,7 +2756,7 @@ fn recover_from_failure(
     } else {
         match read_back {
             Some(true) => format!("{load_note}Device error: {e}. {READ_BACK_NOTE}"),
-            Some(false) if mute_unknown => {
+            Some(false) if mute_unread => {
                 format!("{STATE_UNREAD_HINT} {MUTE_UNKNOWN_NOTE} Device error: {e}.")
             }
             Some(false) => match landed_unread {
@@ -2758,7 +2766,7 @@ fn recover_from_failure(
             // Said without `e`'s context, so that it fits and names Busy.
             None if busy => match kind {
                 ActionKind::FixedWrite | ActionKind::Write | ActionKind::Writes => {
-                    if mute_unknown {
+                    if mute_stale {
                         busy_status(&format!("not sent, {BUSY_MUTE_OFF}"))
                     } else {
                         busy_status("not sent")
@@ -3120,7 +3128,8 @@ fn refused_while_disconnected(app: &App, action: &DeviceAction) -> bool {
 /// still show, unread until `r` works, as after a failed write. Whether a
 /// replug can go unseen by the old handle is unconfirmed, and the other
 /// shurectl may have unmuted the mic, so mute shows OFF as after any read that
-/// failed: Muted over a live mic is the worse mistake.
+/// failed: Muted over a live mic is the worse mistake. A Factory Reset does the
+/// same until the device is back.
 fn keep_read_settings_unread(app: &mut App) {
     app.state_unread = true;
     app.device_state.muted = false;
@@ -3336,10 +3345,12 @@ fn mark_disconnected(app: &mut App, model: DeviceModel, hint: &str) {
 /// unconfirmed on other models), so whatever the screen held, Mute shows OFF,
 /// never Muted over a live mic. The other settings were read before the loss
 /// and stay as they are: writes other than mute are then refused before
-/// anything is sent (`refused_while_disconnected()`), and `s` still saves them. Every way back reads everything
-/// (`reload_state()`) before the live poll runs, so the poll never meets the
-/// unconfirmed mute without the settings unread (`poll_live()`). Pending
-/// Factory Reset and preset load confirmations close too (`close_prompts()`).
+/// anything is sent (`refused_while_disconnected()`), and `s` still saves them,
+/// unless they already count as unread, as after a Factory Reset. Every way
+/// back reads everything (`reload_state()`) before the live poll runs, so the
+/// poll never meets the unconfirmed mute without the settings unread
+/// (`poll_live()`). Pending Factory Reset and preset load confirmations close
+/// too (`close_prompts()`).
 fn forget_on_loss(app: &mut App) {
     app.device_connected = false;
     // A new loss: the status no longer says a reopen is failing.
@@ -5594,6 +5605,19 @@ mod tests {
                     ..DeviceState::default()
                 },
                 None,
+            ),
+            (
+                DeviceAction::SetGain(300),
+                DeviceState {
+                    gain_tenths: 240,
+                    muted: true,
+                    ..DeviceState::default()
+                },
+                Some(DeviceState {
+                    gain_tenths: 240,
+                    muted: false,
+                    ..DeviceState::default()
+                }),
             ),
             (
                 DeviceAction::LoadPreset(0),

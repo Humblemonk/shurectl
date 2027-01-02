@@ -79,9 +79,10 @@ CRC-16/ANSI covers 0x11 up to the CRC
   `$XDG_RUNTIME_DIR`. An exchange that times out waiting fails with `device::Busy` having sent
   nothing, so `recover_from_failure()` puts back the old values without a re-read, marked
   unread (the other shurectl may have changed them). `r` doesn't reconnect on it, but marks the
-  settings unread too, with Mute OFF. The live poll doesn't wait: it skips a turn while the lock is held (`exclusive_now()`), as
-  waiting froze the TUI for as long as another process held it (`flock` on the hidraw node
-  for 30 s, MVX2U Gen 2, 2026-11-20). Nor does the presence poll's reconnect after a replug:
+  settings unread too, with Mute OFF. The live poll doesn't wait: it skips a turn while the
+  lock is held (`exclusive_now()`), as waiting froze the TUI for as long as another process
+  held it (`flock` on the hidraw node for 30 s, MVX2U Gen 2, 2026-11-20). Nor does the presence
+  poll's reconnect after a replug:
   it shows the waiting screen. Reads that only label a device in a list (`--list`,
   the picker) wait a second (`exclusive_for_labels()`). A `--mute toggle` holds one guard
   from its read through its write, or two at once both read the same state and unmute

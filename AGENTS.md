@@ -221,7 +221,7 @@ invisible when its golden file is unchanged; a changed golden file lists the scr
   and `apply_to_device_state()`.
 - **Failed writes**: `recover_from_failure()` puts back the key's `before` snapshot only for
   a write that clearly didn't land: `Disconnected` (Mute then OFF, as on every loss:
-  `forget_on_loss()`), the MV7's `Rejected`, or `Busy` (then unread until `r`, a busy mute
+  `forget_on_loss()`), the MV7's `Rejected`, or `Busy` (then unread until `r`, Mute
   OFF). Anything else, `WriteLanded` included, re-reads or marks unread. `step()` writes a
   pending wheel step first, so a snapshot holds only its own change.
 - **Model checks**: a wildcard `_` over `DeviceModel` sent the MV6 Gen 2 the wrong EQ

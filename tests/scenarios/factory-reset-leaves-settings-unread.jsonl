@@ -1,4 +1,7 @@
 {"scenario": "factory-reset-leaves-settings-unread", "models": ["mvx2u-gen2", "mv6-gen2", "mv7plus"], "modes": ["fake"]}
+{"key": "Down"}
+{"key": "Enter"}
+{"expect": {"state": {"muted": true}}}
 {"click_on": "Presets"}
 {"key": "Down"}
 {"key": "s"}
@@ -8,7 +11,7 @@
 {"key": "Down"}
 {"key": "Enter"}
 {"key": "Enter"}
-{"expect": {"set": "FACTORY_RESET", "connected": true}}
+{"expect": {"set": "FACTORY_RESET", "connected": true, "status": "Factory reset sent", "state": {"muted": false}}}
 {"click_on": "Presets"}
 {"key": "Down"}
 {"key": "s"}

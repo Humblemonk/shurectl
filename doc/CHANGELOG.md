@@ -26,11 +26,12 @@ preset again.
   working and says the meter is unavailable. Linux, all models.
 - A mute sent while the mic only showed as disconnected kept showing ON after it was unplugged,
   until shurectl had read it again after a replug, though a replug can unmute it. All models.
-- Pressing `r` while another shurectl was using the device kept showing Mute ON, though the other
-  one might have unmuted the mic. It now shows Mute as OFF until it's read, and changes wait for
-  an `r` that works. All models.
-- Right after a Factory Reset, `s` saved the erased settings as a preset. Saving, loading and
-  changes other than Mute now wait until the device is back. MVX2U Gen 2, MV6 Gen 2 and MV7+.
+- When `r` or a change such as a gain step failed because another shurectl was using the device,
+  Mute kept showing ON, though the other one might have unmuted the mic. It now shows OFF until
+  it's read, and after such an `r`, changes other than Mute wait for one that works. All models.
+- Right after a Factory Reset, `s` saved the erased settings as a preset, and Mute could still show
+  ON. Saving, loading and changes other than Mute now wait until the device is back, and Mute shows
+  OFF until it's read. MVX2U Gen 2, MV6 Gen 2 and MV7+.
 - A preset saved on an MVX2U after loading one from a mic with a Playback Level kept that level,
   and set it on the next mic that has one. It's no longer saved there, and ignored in presets
   that already hold it.
