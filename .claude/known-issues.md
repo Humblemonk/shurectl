@@ -27,6 +27,10 @@ When one gets fixed, remove it.
   device did get. Real devices answer reads after a jump: each run starts again at 0, and a TUI
   kept reading after command-line runs (MVX2U Gen 2, 2026-10-24). Whether a write straight after
   a jump is taken is unconfirmed (2027-01-02).
+- **Factory Reset on a muted device that still answers a second later:** the live poll's mute read
+  would replace "device is restarting" with "Settings not read yet — press r to retry". Seen only
+  on a fake changed to keep answering; whether a real one does is unconfirmed. MVX2U Gen 2, MV6
+  Gen 2 and MV7+ (2027-01-02).
 - **MV7+ pulsing theme** changed by another shurectl still shows, and is saved, as the one chosen
   here, also after `r`: the mic doesn't report it, and forgetting it on `r` would drop a real
   choice.

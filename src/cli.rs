@@ -683,7 +683,7 @@ fn write(
         let refused = app
             .status_message
             .strip_prefix(crate::STATE_UNREAD_HINT)
-            .filter(|_| is_mute && !app.mute_unconfirmed);
+            .filter(|_| is_mute && app.mute_unconfirmed.is_none());
         if let Some(refused) = refused {
             bail!("{} Mute is unchanged.", refused.trim_start());
         }
@@ -719,6 +719,7 @@ fn without_tui_hints(status: &str) -> String {
             "Try again once the other shurectl is done.",
         )
         .replace(crate::LANDED_HINT, ".")
+        .replace(crate::LANDED_MUTE_HINT, ".")
         .replace(crate::MUTE_UNKNOWN_NOTE, "The mute state is unknown.")
         .replace(crate::RECONNECT_HINT, "the device disconnected.")
         .replace(crate::LOST_HINT, "the device disconnected.")
@@ -1542,7 +1543,9 @@ mod tests {
                 crate::device::Busy
             )
         );
-        for message in [unread, mute, gone, busy] {
+        let landed = format!("Mode → Manual{} busy.", crate::LANDED_MUTE_HINT);
+        assert_eq!(without_tui_hints(&landed), "Mode → Manual. busy.");
+        for message in [unread, mute, gone, busy, landed] {
             let plain = without_tui_hints(&message);
             assert!(
                 !plain.to_lowercase().contains("press r") && !plain.contains("shown"),

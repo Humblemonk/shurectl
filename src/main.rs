@@ -2118,7 +2118,7 @@ fn apply_action(
         }
         DeviceAction::SetMute(m) => {
             app.set_ok(mute_line(*m));
-            send_if_connected(device, |d| d.set_mute(*m)).map(|()| app.mute_unconfirmed = false)
+            send_if_connected(device, |d| d.set_mute(*m)).map(|()| app.mute_unconfirmed = None)
         }
         DeviceAction::SetPhantom(p) => {
             app.set_ok(format!("Phantom → {}", if *p { "48V ON" } else { "OFF" }));
@@ -2710,8 +2710,7 @@ fn recover_from_failure(
     };
     let mute_stale = busy && wrote && app.device_state.muted;
     if mute_unread || mute_stale {
-        app.device_state.muted = false;
-        app.mute_unconfirmed = true;
+        app.show_mute_unread();
     }
     if gone {
         // Whatever was put back, Mute shows OFF.
@@ -2730,7 +2729,12 @@ fn recover_from_failure(
                 .unwrap_or(&full)
                 .trim_end_matches('.')
                 .to_string();
-            format!("{}{LANDED_HINT} {cause}.", note.0)
+            let hint = if mute_stale {
+                LANDED_MUTE_HINT
+            } else {
+                LANDED_HINT
+            };
+            format!("{}{hint} {cause}.", note.0)
         });
     let e = if landed {
         format!("{e:#}")
@@ -3132,8 +3136,7 @@ fn refused_while_disconnected(app: &App, action: &DeviceAction) -> bool {
 /// same until the device is back.
 fn keep_read_settings_unread(app: &mut App) {
     app.state_unread = true;
-    app.device_state.muted = false;
-    app.mute_unconfirmed = true;
+    app.show_mute_unread();
 }
 
 /// Status for a key typed into a prompt or name edit that losing the device
@@ -3187,7 +3190,7 @@ fn mark_never_read(app: &mut App, serial_number: &str, e: &anyhow::Error) {
     app.active_tab = app::Tab::Main;
     app.focus = app::Focus::Mute;
     app.device_state.muted = false;
-    app.mute_unconfirmed = true;
+    app.mute_unconfirmed = Some(false);
     app.device_state.serial_number = serial_number.to_string();
     // Nothing pending may survive onto a screen that doesn't show it: the
     // Enter meant for it would confirm a Factory Reset or save a rename. The
@@ -3265,7 +3268,12 @@ const BUSY_HINT: &str = "Press r to retry.";
 /// cause: the values shown count as unread until `r`.
 const LANDED_HINT: &str = " — press r to retry.";
 
-/// A busy mute's part of its status: it shows OFF over a restored Muted.
+/// `LANDED_HINT` when that read was busy and Mute shows OFF over a Muted. Short
+/// enough for a mode switch's note to fit an 80-column status bar with it.
+const LANDED_MUTE_HINT: &str = " — mute shown OFF, press r.";
+
+/// The part of a busy write's or `r`'s status that says Mute shows OFF over a
+/// Muted, which may be stale.
 const BUSY_MUTE_OFF: &str = "mute shown OFF";
 
 /// The status after another shurectl kept the device for the whole wait. It
@@ -3356,7 +3364,7 @@ fn forget_on_loss(app: &mut App) {
     // A new loss: the status no longer says a reopen is failing.
     app.reopen_failing = false;
     app.device_state.muted = false;
-    app.mute_unconfirmed = true;
+    app.mute_unconfirmed = Some(false);
     // Pending confirmations can't fire while disconnected and must not stay
     // armed across an automatic reconnect, where the status bar no longer
     // warns and the reconnected device's settings may have changed.
@@ -3437,7 +3445,7 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
     };
     // A mute shown OFF only because nothing could read it: this answer is
     // its readback, not a change made on the device.
-    let mute_readback = live.muted.is_some() && std::mem::take(&mut app.mute_unconfirmed);
+    let mute_readback = live.muted.and_then(|_| app.mute_unconfirmed.take());
     let model = app.device_model;
     let state = &mut app.device_state;
     // What the screen showed, to name each change against once the values
@@ -3509,7 +3517,10 @@ fn poll_live(app: &mut App, device: &Option<ShureDevice>) -> Option<Live> {
         }
     }
     let state = &app.device_state;
-    if mute_readback && state.muted != muted_before {
+    // An OFF that replaced an ON is named too: until now it was a guess.
+    if let Some(was_on) = mute_readback
+        && (was_on || state.muted != muted_before)
+    {
         // Mute is unconfirmed only while the settings are unread, so the poll
         // read mute alone. The hint goes first, to fit an 80-column bar.
         debug_assert!(app.state_unread);
@@ -3680,7 +3691,7 @@ fn reload_state(app: &mut App, dev: &ShureDevice) -> Result<Vec<String>> {
     let mut readback = dev.get_state()?;
     keep_unreported(&app.device_state, &mut readback.state, dev.model);
     app.device_state = readback.state;
-    app.mute_unconfirmed = false;
+    app.mute_unconfirmed = None;
     app.reopen_failing = false;
     app.unread_gets = readback.skipped_gets;
     app.state_unread = false;
@@ -4364,7 +4375,7 @@ mod tests {
             &gone,
         );
         assert_eq!(app.device_state.gain_tenths, 240, "the step is undone");
-        assert!(!app.device_state.muted && app.mute_unconfirmed);
+        assert!(!app.device_state.muted && app.mute_unconfirmed.is_some());
         // The rest was read before the loss: still saved by `s`, and a
         // write fails as disconnected rather than asking for `r`.
         assert!(!app.state_unread);
@@ -4575,7 +4586,7 @@ mod tests {
         let mut read = App::default();
         let err = wait_if_never_read(&mut read, busy()).expect_err("passed on");
         assert!(is_busy(&err) && !read.waiting_for_device);
-        assert!(read.state_unread && read.mute_unconfirmed);
+        assert!(read.state_unread && read.mute_unconfirmed.is_some());
         app.device_connected = false;
         app.set_err("gone");
         apply_action(&mut app, &mut None, DeviceAction::Refresh, None);
@@ -5833,7 +5844,7 @@ mod tests {
     /// full re-read after it is a second exchange. Busy there must not put back
     /// the values from before, which the mic no longer has: the screen keeps
     /// what was written, marked unread, the status says why, and nothing waits
-    /// on the lock again.
+    /// on the lock again. Only a Muted shows OFF, and the status says so.
     #[test]
     fn a_busy_re_read_after_a_landed_write_keeps_what_was_written() {
         let state = |mode, gain_tenths| DeviceState {
@@ -5867,12 +5878,24 @@ mod tests {
             };
             let start = fake.log_len();
             let status = format!("{note} — press r to retry. {}.", device::Busy);
-            let busy = anyhow::Error::new(device::Busy).context(WriteLanded(note));
-            recover_from_failure(&mut app, &device, &action, Some(before), &busy);
+            let busy = anyhow::Error::new(device::Busy).context(WriteLanded(note.clone()));
+            recover_from_failure(&mut app, &device, &action, Some(before.clone()), &busy);
             assert_eq!(app.device_state, written, "{model:?}");
             assert!(app.state_unread && app.device_connected, "{model:?}");
             assert!(fake.log_since(start).is_empty(), "{model:?}: re-read");
             assert_eq!(app.status_message, status, "{model:?}");
+
+            app.device_state.muted = true;
+            recover_from_failure(&mut app, &device, &action, Some(before), &busy);
+            assert_eq!(app.device_state, written, "{model:?}");
+            assert_eq!(app.mute_unconfirmed, Some(true), "{model:?}");
+            let hinted = format!("{note}{LANDED_MUTE_HINT}");
+            assert_eq!(
+                app.status_message,
+                format!("{hinted} {}.", device::Busy),
+                "{model:?}"
+            );
+            assert!(hinted.chars().count() <= STATUS_FIT, "{hinted}");
         }
     }
 

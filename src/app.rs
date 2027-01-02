@@ -246,12 +246,13 @@ pub struct App {
     /// What that readback found (`LoadCutShort::note()`), for the status of
     /// whoever asked for it.
     pub load_note: Option<String>,
-    /// Mute shows OFF because nothing could read it, not because the device
-    /// said so (`main.rs::mark_never_read()`, `keep_read_settings_unread()`,
-    /// a mute write whose readback failed). The live poll's first answer is
-    /// then a readback, not a change made on the device. Cleared by any mute
-    /// read or a mute write that lands.
-    pub mute_unconfirmed: bool,
+    /// Set while Mute shows OFF because nothing could read it, not because the
+    /// device said so (`show_mute_unread()`, and `main.rs::mark_never_read()`
+    /// and `forget_on_loss()`). The live poll's first answer is then a
+    /// readback, not a change made on the device. `Some(true)` when the OFF
+    /// replaced an ON, so the poll says what it read even if that is OFF.
+    /// Cleared by any mute read or a mute write that lands.
+    pub mute_unconfirmed: Option<bool>,
     /// Set to `true` after the user first presses Enter on the factory reset button.
     /// A second Enter fires the action; any other key cancels.
     pub confirming_factory_reset: bool,
@@ -321,7 +322,7 @@ impl Default for App {
             load_cut_short: None,
             partly_loaded: None,
             load_note: None,
-            mute_unconfirmed: false,
+            mute_unconfirmed: None,
             preset_name_before: None,
             editing_preset_name: false,
             editing_preset_index: 0,
@@ -752,6 +753,14 @@ impl App {
     /// then why nothing is read, and a replug reads it or waits again.
     pub fn is_waiting_for_device(&self) -> bool {
         self.waiting_for_device && self.device_connected
+    }
+
+    /// Show Mute OFF until something reads it, as what it showed may be stale:
+    /// Muted over a live mic is the worse mistake.
+    pub fn show_mute_unread(&mut self) {
+        let was_on = self.device_state.muted || self.mute_unconfirmed == Some(true);
+        self.device_state.muted = false;
+        self.mute_unconfirmed = Some(was_on);
     }
 
     /// Shown disconnected, outside demo mode: writes other than mute are

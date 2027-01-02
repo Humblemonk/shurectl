@@ -15,3 +15,14 @@
 {"expect": {"status": "State refreshed from device.", "status_is_error": false, "state": {"muted": true}}}
 {"key": "Right"}
 {"expect": {"status": "Gain → 25", "status_is_error": false}}
+{"key": "r"}
+{"expect": {"status": "State refreshed from device.", "state": {"muted": true}}}
+{"device": {"busy": true}}
+{"key": "r"}
+{"expect": {"status": "mute shown OFF", "state": {"muted": false}}}
+{"key": "r"}
+{"expect": {"status": "nothing read", "state": {"muted": false}}}
+{"device": {"muted": false}}
+{"device": {"busy": false}}
+{"tick": 1100}
+{"expect": {"state": {"muted": false}, "status": "Settings not read yet — press r to retry. Mute read: OFF.", "status_is_error": true}}

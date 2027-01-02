@@ -9,3 +9,12 @@
 {"device": {"busy": false}}
 {"tick": 1100}
 {"expect": {"state": {"muted": true}, "status": "Mute read: ON"}}
+{"key": "r"}
+{"expect": {"status": "State refreshed from device.", "state": {"muted": true}}}
+{"device": {"busy": true}}
+{"key": "Right"}
+{"expect": {"status": "mute shown OFF", "state": {"muted": false}}}
+{"device": {"muted": false}}
+{"device": {"busy": false}}
+{"tick": 1100}
+{"expect": {"state": {"muted": false}, "status": "Settings not read yet — press r to retry. Mute read: OFF.", "status_is_error": true}}
