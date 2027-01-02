@@ -250,8 +250,9 @@ pub struct App {
     /// device said so (`show_mute_unread()`, and `main.rs::mark_never_read()`
     /// and `forget_on_loss()`). The live poll's first answer is then a
     /// readback, not a change made on the device. `Some(true)` when the OFF
-    /// replaced an ON, so the poll says what it read even if that is OFF.
-    /// Cleared by any mute read or a mute write that lands.
+    /// replaced an ON, or the status calls the mute unknown, so the poll says
+    /// what it read even if that is OFF. Cleared by any mute read or a mute
+    /// write that lands.
     pub mute_unconfirmed: Option<bool>,
     /// Set to `true` after the user first presses Enter on the factory reset button.
     /// A second Enter fires the action; any other key cancels.

@@ -2712,6 +2712,11 @@ fn recover_from_failure(
     if mute_unread || mute_stale {
         app.show_mute_unread();
     }
+    if mute_unread {
+        // The status calls the mute unknown, whichever way the key switched
+        // it, so the poll says what it read.
+        app.mute_unconfirmed = Some(true);
+    }
     if gone {
         // Whatever was put back, Mute shows OFF.
         forget_on_loss(app);
